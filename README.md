@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-Hans.md)
 
-[![Build](https://github.com/ResistanceTo/MiniWatts/actions/workflows/build.yml/badge.svg)](https://github.com/ResistanceTo/MiniWatts/actions/workflows/build.yml)
+[![Build](https://github.com/JieHou3/MiniWatts/actions/workflows/build.yml/badge.svg)](https://github.com/JieHou3/MiniWatts/actions/workflows/build.yml)
 
 An iPhone and iPad battery and charging monitor built on Apple's private APIs. It reads the
 device's own power-management sensors — the ones iOS uses to run the charge — and shows
@@ -17,10 +17,29 @@ heat, and what every temperature sensor in the device is doing while it happens.
 > and install it yourself. There is no network code of any kind: nothing it reads
 > leaves your phone.
 
+## What's New (vs. Upstream)
+
+Forked from [ResistanceTo/MiniWatts](https://github.com/ResistanceTo/MiniWatts) (v1.7.1) with enhanced USB Power Delivery protocol detection, Apple SPR/EPR AVS recognition, and high-current fixed PDO handling:
+
+- **USB-PD SPR/EPR AVS & Protocol Identification**:
+  - Identifies `SPR AVS` (`9–15 V` / `9–20 V`) and `EPR AVS` (`15–28/36/48 V`) slots decoded by iOS in `UsbHvcMenu` via USB-PD `Source_Capabilities` ordering and live `AdapterVoltage`, instead of displaying them as duplicate fixed `20.0 V × 3.00 A` entries.
+  - Retains and labels undecoded APDO placeholders (`65535 × 65535`, such as PPS) as `Adjustable profile (APDO)` rather than silently dropping them.
+  - Adds a **Protocol** row in **Handshake** (`USB-PD · SPR AVS`, `USB-PD · EPR AVS`, `USB-PD 3.1 · EPR Fixed`, `USB-PD · Fixed`, `USB-PD · APDO`, `Legacy USB`, `Wireless`).
+- **Live Negotiated Contract vs. Selected Profile**:
+  - Displays the actual negotiated `AdapterVoltage × Current` (for example, `18.0 V × 3.00 A (54 W)` under SPR AVS) in **Handshake**, and shows an `Operating at …` line directly on the active adjustable profile row.
+  - Adds a **Selected profile** row when the selected menu ceiling differs from the live negotiated contract.
+- **High-Current & EPR Fixed PDO Support (`20 V × 3.25 A`, `20 V × 3.35 A`, `20 V × 3.50 A`, `28 V × 5.00 A`)**:
+  - Sorts advertised profiles cleanly by category, voltage, current, and index; formats non-integer wattages with decimal precision (e.g. `52.5 W`, `65 W`, `67 W`).
+  - Adds per-profile protocol badges (`PD`, `EPR`, `AVS`, `EPR AVS`, `APDO`) and explains when fixed profiles above `3.00 A` are capped to `3.00 A` without a 5 A E-Marker cable.
+- **AVS-Aware Sag Protection, Diagnostics & Localization**:
+  - Skips fixed-PDO 5% voltage-sag warnings (`isInputSagging`) while AVS/APDO dynamic voltage stepping is active.
+  - Includes protocol, negotiated contract, and active menu index summaries in **Raw data** dumps.
+  - Full English and Simplified Chinese localization for all new UI copy.
+
 ## Install
 
 Download the latest `MiniWatts-unsigned.ipa` from
-[Releases](https://github.com/ResistanceTo/MiniWatts/releases) and sign it with your own
+[Releases](https://github.com/JieHou3/MiniWatts/releases) and sign it with your own
 Apple ID — [Sideloadly](https://sideloadly.io), [AltStore](https://altstore.io),
 [SideStore](https://sidestore.io) and Xcode all do this. A free Apple ID works; the app
 then expires after seven days and you re-sign it.
@@ -31,7 +50,7 @@ Or add the source to SideStore or AltStore — including the SideStore bundled w
 LiveContainer — and install from there, so new versions show up as updates:
 
 ```
-https://github.com/ResistanceTo/MiniWatts/releases/latest/download/apps.json
+https://github.com/JieHou3/MiniWatts/releases/latest/download/apps.json
 ```
 
 LiveContainer cannot run app extensions, so installed inside it MiniWatts has no widget
@@ -89,7 +108,8 @@ traps this project has already fallen into.
 
 ## Licence
 
-Apache 2.0 — see [LICENSE](LICENSE). The method for reading the PMU is derived from
+Apache 2.0 — see [LICENSE](LICENSE). Forked from
+[ResistanceTo/MiniWatts](https://github.com/ResistanceTo/MiniWatts). The method for reading the PMU is derived from
 [ios-charging-monitor](https://github.com/gregsramblings/ios-charging-monitor) (MIT);
 `BatteryCenterBridge` owes two details to [Batsie](https://github.com/leptos-null/Batsie).
 Both are credited in [NOTICE](NOTICE), which carries the upstream MIT notice.

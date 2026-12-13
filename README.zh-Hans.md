@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-[![Build](https://github.com/ResistanceTo/MiniWatts/actions/workflows/build.yml/badge.svg)](https://github.com/ResistanceTo/MiniWatts/actions/workflows/build.yml)
+[![Build](https://github.com/JieHou3/MiniWatts/actions/workflows/build.yml/badge.svg)](https://github.com/JieHou3/MiniWatts/actions/workflows/build.yml)
 
 一个用 Apple 私有 API 做的 iPhone 和 iPad 电池与充电信息 app。它读取设备自己的电源管理传感器——也就是 iOS 用来控制充电的那一套——显示充电器正在输出多少、其中有多少真正进到电芯、剩下的以多少热量散掉，以及这期间设备里每一个温度传感器的读数。
 
@@ -12,9 +12,28 @@
 
 > **只能自签安装。** 用了私有 API，所以永远上不了 App Store，需要你自己签名安装。它不含任何网络代码：读到的数据不会离开你的手机。
 
+## 相比源项目的更新与新增功能
+
+本项目基于原项目 [ResistanceTo/MiniWatts](https://github.com/ResistanceTo/MiniWatts)（v1.7.1）扩展开发，新增了 USB-PD 协议识别、苹果 SPR/EPR AVS 动态协议识别，以及 `20V 3.25A` 等高电流固定档的精准判断与展示：
+
+- **USB-PD SPR/EPR AVS 与协议识别**：
+  - 结合 USB-PD `Source_Capabilities` 规格顺序与实时 `AdapterVoltage`，准确识别 iOS 在 `UsbHvcMenu` 中按上限电压/电流上报的 `SPR AVS`（`9–15 V` / `9–20 V`）和 `EPR AVS`（`15–28/36/48 V`）档位，不再与固定档混在一起显示为两个重复的 `20.0 V × 3.00 A`。
+  - 保留并标注系统未解码的 `65535 × 65535`（`0xFFFF`）APDO 占位条目（如 PPS），将其显示为 `可调档位 (APDO)`，不再直接丢弃。
+  - 在 **握手信息** 中新增 **协议** 一行，清晰区分 `USB-PD · SPR AVS`、`USB-PD · EPR AVS`、`USB-PD 3.1 · EPR Fixed`、`USB-PD · Fixed`、`USB-PD · APDO`、`传统 USB` 与 `无线`。
+- **实际握手合约与选中档位区分显示**：
+  - **协商档位**优先展示当前实际运行的 `AdapterVoltage × Current` 合约（例如 SPR AVS 下的 `18.0 V × 3.00 A (54 W)`），并在广播规格列表中正在运行的动态档位下方直接提示 `当前运行 18.0 V × 3.00 A · 54 W`。
+  - 当选中档位的上限与实际握手电压/电流不一致时，新增 **选中档位** 一行展示菜单上限（如 `AVS · 9–20 V × 3.00 A (60 W)`）。
+- **高电流及 EPR 固定档支持（`20 V × 3.25 A`、`20 V × 3.35 A`、`20 V × 3.50 A`、`28 V × 5.00 A` 等）**：
+  - 按协议类别、电压、电流和索引规范排序；支持小数瓦数显示（如 `52.5 W`、`65 W`、`67 W`）。
+  - 为每条规格增加协议徽章（`PD` / `EPR` / `AVS` / `EPR AVS` / `APDO`），并在 `20 V` 档位被限制在 `3.00 A` 时提示需要带 E-Marker 芯片的 5 A 线材才能开启 `20 V × 3.25 A` 等超 3 A 固定档。
+- **AVS 动态调压兼容、诊断导出与本地化**：
+  - 在 AVS/APDO 动态调压模式下自动跳过按固定档 5% 容差触发的线缆压降告警（`isInputSagging`），避免误报。
+  - 在 **原始数据** 导出文本的 `# Derived power checks` 中附带协议、当前合约与菜单索引摘要。
+  - 完整适配英文与简体中文界面文案。
+
 ## 安装
 
-从 [Releases](https://github.com/ResistanceTo/MiniWatts/releases) 下载最新的
+从 [Releases](https://github.com/JieHou3/MiniWatts/releases) 下载最新的
 `MiniWatts-unsigned.ipa`，用你自己的 Apple ID 签名安装——[Sideloadly](https://sideloadly.io)、
 [AltStore](https://altstore.io)、[SideStore](https://sidestore.io) 和 Xcode 都可以。
 免费 Apple ID 可用，但应用 7 天后过期，需要重新签名。
@@ -24,7 +43,7 @@
 也可以在 SideStore 或 AltStore（包括 LiveContainer 自带的 SideStore）里添加这个源，从源里安装，之后新版本会作为更新出现：
 
 ```
-https://github.com/ResistanceTo/MiniWatts/releases/latest/download/apps.json
+https://github.com/JieHou3/MiniWatts/releases/latest/download/apps.json
 ```
 
 LiveContainer 无法运行 App 扩展，所以装在 LiveContainer 里的 MiniWatts 没有小组件，也没有实时活动。
@@ -56,7 +75,8 @@ TEAM_ID=ABCDE12345 ./scripts/build-ipa.sh signed   # 签名，装自己的设备
 
 ## 许可
 
-Apache 2.0，见 [LICENSE](LICENSE)。读取 PMU 的方法衍生自
+Apache 2.0，见 [LICENSE](LICENSE)。本项目衍生自原仓库
+[ResistanceTo/MiniWatts](https://github.com/ResistanceTo/MiniWatts)。读取 PMU 的方法衍生自
 [ios-charging-monitor](https://github.com/gregsramblings/ios-charging-monitor)（MIT），
 `BatteryCenterBridge` 有两处细节参考自 [Batsie](https://github.com/leptos-null/Batsie)。
 两者都记录在 [NOTICE](NOTICE) 中，上游的 MIT 声明也逐字保留在那里。
