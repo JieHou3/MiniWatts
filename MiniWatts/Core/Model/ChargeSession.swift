@@ -8,6 +8,7 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
     /// contain numeric values here and decode unchanged through Optional.
     let inputWatts: Double?
     let batteryWatts: Double?
+    let inputVoltage: Double?
     let percent: Int
     let batteryTemperature: Double?
     let hottestTemperature: Double?
@@ -15,6 +16,24 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
     let throttled: Bool
 
     var id: TimeInterval { offset }
+
+    init(offset: TimeInterval,
+         inputWatts: Double?,
+         batteryWatts: Double?,
+         inputVoltage: Double? = nil,
+         percent: Int,
+         batteryTemperature: Double?,
+         hottestTemperature: Double?,
+         throttled: Bool) {
+        self.offset = offset
+        self.inputWatts = inputWatts
+        self.batteryWatts = batteryWatts
+        self.inputVoltage = inputVoltage
+        self.percent = percent
+        self.batteryTemperature = batteryTemperature
+        self.hottestTemperature = hottestTemperature
+        self.throttled = throttled
+    }
 }
 
 /// Everything recorded between plugging in and unplugging.

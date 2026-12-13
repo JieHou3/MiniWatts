@@ -9,7 +9,7 @@ import SwiftUI
 /// line stops at a missing reading and starts again at the next one.
 private nonisolated struct RunPoint<X: Plottable & Hashable>: Identifiable {
     let x: X
-    let watts: Double
+    let value: Double
     let run: Int
     /// The only reading in its run. A line needs two points, so it is drawn as a dot.
     var isAlone = false
@@ -18,7 +18,7 @@ private nonisolated struct RunPoint<X: Plottable & Hashable>: Identifiable {
 
 private nonisolated func runPoints<Sample, X: Plottable & Hashable>(_ samples: [Sample],
                                                                      x: (Sample) -> X,
-                                                                     watts: (Sample) -> Double?) -> [RunPoint<X>] {
+                                                                     value: (Sample) -> Double?) -> [RunPoint<X>] {
     var points: [RunPoint<X>] = []
     var run = 0
     var runStart = 0
@@ -27,14 +27,14 @@ private nonisolated func runPoints<Sample, X: Plottable & Hashable>(_ samples: [
         runStart = points.count
     }
     for sample in samples {
-        guard let value = watts(sample), value.isFinite else {
+        guard let reading = value(sample), reading.isFinite else {
             if points.count > runStart {
                 close()
                 run += 1
             }
             continue
         }
-        points.append(RunPoint(x: x(sample), watts: value, run: run))
+        points.append(RunPoint(x: x(sample), value: reading, run: run))
     }
     close()
     return points
@@ -51,12 +51,12 @@ private func runLines<X: Plottable & Hashable>(_ points: [RunPoint<X>],
     ForEach(points) { point in
         if point.isAlone {
             PointMark(x: .value(axis, point.x),
-                      y: .value("Watts", point.watts))
+                      y: .value("Watts", point.value))
                 .symbolSize(style.lineWidth * style.lineWidth * 4)
                 .foregroundStyle(color)
         } else {
             LineMark(x: .value(axis, point.x),
-                     y: .value("Watts", point.watts),
+                     y: .value("Watts", point.value),
                      series: .value("Series", point.run == 0 ? name : "\(name) \(point.run + 1)"))
                 .foregroundStyle(color)
                 .lineStyle(style)
@@ -73,7 +73,7 @@ private func runAreas<X: Plottable & Hashable>(_ points: [RunPoint<X>],
     ForEach(points) { point in
         // Unstacked: these are stretches of one quantity, not parts of a whole.
         AreaMark(x: .value(axis, point.x),
-                 y: .value("Watts", point.watts),
+                 y: .value("Watts", point.value),
                  series: .value("Run", point.run),
                  stacking: .unstacked)
             .foregroundStyle(LinearGradient(colors: [Color.mwAccent.opacity(topOpacity), Color.mwAccent.opacity(0.02)],
@@ -89,8 +89,8 @@ struct LivePowerChart: View {
     let samples: [LiveSample]
     var height: CGFloat = 130
 
-    private var inputPoints: [RunPoint<Date>] { runPoints(samples, x: \.date, watts: \.inputWatts) }
-    private var batteryPoints: [RunPoint<Date>] { runPoints(samples, x: \.date, watts: \.batteryWatts) }
+    private var inputPoints: [RunPoint<Date>] { runPoints(samples, x: \.date, value: \.inputWatts) }
+    private var batteryPoints: [RunPoint<Date>] { runPoints(samples, x: \.date, value: \.batteryWatts) }
 
     private var ceiling: Double {
         let peak = (samples.compactMap(\.inputWatts) + samples.compactMap(\.batteryWatts))
@@ -129,13 +129,15 @@ struct LivePowerChart: View {
     }
 }
 
-/// Power over the length of a finished session, plotted against elapsed time.
+/// Power, input voltage, and battery level over a session, plotted against elapsed
+/// time so AVS voltage shifts and charge-rate drops line up at every second.
 struct SessionPowerChart: View {
     let samples: [ChargeSample]
     var height: CGFloat = 150
+    @State private var selectedOffset: TimeInterval?
 
-    private var inputPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, watts: \.inputWatts) }
-    private var batteryPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, watts: \.batteryWatts) }
+    private var inputPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, value: \.inputWatts) }
+    private var batteryPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, value: \.batteryWatts) }
 
     private var ceiling: Double {
         let peak = (samples.compactMap(\.inputWatts) + samples.compactMap(\.batteryWatts))
@@ -143,52 +145,150 @@ struct SessionPowerChart: View {
         return max(peak * 1.2, 5)
     }
 
+    private var hasVoltage: Bool {
+        samples.contains { ($0.inputVoltage ?? .nan).isFinite }
+    }
+
+    private var voltageCeiling: Double {
+        let peak = samples.compactMap(\.inputVoltage).filter(\.isFinite).max() ?? 20
+        return max(ceil(peak / 5) * 5, 20)
+    }
+
+    private var voltagePoints: [RunPoint<TimeInterval>] {
+        let powerTop = ceiling
+        let voltTop = voltageCeiling
+        return runPoints(samples, x: \.offset) { sample in
+            guard let voltage = sample.inputVoltage, voltage.isFinite else { return nil }
+            return min(max(voltage / voltTop, 0), 1) * powerTop
+        }
+    }
+
+    private var percentPoints: [RunPoint<TimeInterval>] {
+        let powerTop = ceiling
+        return runPoints(samples, x: \.offset) { sample in
+            min(max(Double(sample.percent) / 100, 0), 1) * powerTop
+        }
+    }
+
+    private var selectedSample: ChargeSample? {
+        guard let target = selectedOffset else { return nil }
+        return samples.min { abs($0.offset - target) < abs($1.offset - target) }
+    }
+
     var body: some View {
         let input = inputPoints
-        return Chart {
-            runAreas(input, axis: "Elapsed", topOpacity: 0.4)
-            runLines(input, axis: "Elapsed",
-                     name: "From charger",
-                     color: .mwAccent,
-                     style: StrokeStyle(lineWidth: 1.8))
-            runLines(batteryPoints, axis: "Elapsed",
-                     name: "Into battery",
-                     color: .mwBattery,
-                     style: StrokeStyle(lineWidth: 1.4, dash: [4, 3]))
-            // Shade the stretches where iOS was thermally throttling, which is
-            // where the curve usually falls off a cliff.
-            ForEach(samples.filter(\.throttled)) { sample in
-                RectangleMark(x: .value("Elapsed", sample.offset),
-                              yStart: .value("Watts", 0),
-                              yEnd: .value("Watts", ceiling),
-                              width: .fixed(2))
-                    .foregroundStyle(Color.mwDanger.opacity(0.12))
+        let powerTop = ceiling
+        let voltTop = voltageCeiling
+        let showVoltage = hasVoltage
+        let selected = selectedSample
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if let selected {
+                FlowRow(spacing: 10) {
+                    Text(verbatim: Formatting.duration(selected.offset))
+                        .mwMono(size: 11, weight: .semibold)
+                        .foregroundStyle(.primary)
+                    if let inputWatts = selected.inputWatts {
+                        Text(verbatim: "\(Formatting.watts(inputWatts)) W")
+                            .mwMono(size: 11, weight: .semibold)
+                            .foregroundStyle(Color.mwAccent)
+                    }
+                    if let batteryWatts = selected.batteryWatts {
+                        Text(verbatim: "\(Formatting.watts(max(batteryWatts, 0))) W")
+                            .mwMono(size: 11, weight: .semibold)
+                            .foregroundStyle(Color.mwBattery)
+                    }
+                    if let voltage = selected.inputVoltage {
+                        Text(verbatim: String(format: "%.2f V", voltage))
+                            .mwMono(size: 11, weight: .semibold)
+                            .foregroundStyle(Color.mwLoss)
+                    }
+                    Text(verbatim: "\(selected.percent)%")
+                        .mwMono(size: 11, weight: .semibold)
+                        .foregroundStyle(Color.mwWireless)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.mwMuted.opacity(0.10))
+                )
             }
-        }
-        .chartYScale(domain: 0...ceiling)
-        .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { value in
-                AxisGridLine().foregroundStyle(Color.mwGrid)
-                AxisValueLabel {
-                    if let seconds = value.as(Double.self) {
-                        Text(Formatting.duration(seconds)).mwMono(size: 9).foregroundStyle(Color.mwMuted)
+
+            Chart {
+                runAreas(input, axis: "Elapsed", topOpacity: 0.4)
+                runLines(input, axis: "Elapsed",
+                         name: "From charger",
+                         color: .mwAccent,
+                         style: StrokeStyle(lineWidth: 1.8))
+                runLines(batteryPoints, axis: "Elapsed",
+                         name: "Into battery",
+                         color: .mwBattery,
+                         style: StrokeStyle(lineWidth: 1.4, dash: [4, 3]))
+                if showVoltage {
+                    runLines(voltagePoints, axis: "Elapsed",
+                             name: "Voltage",
+                             color: .mwLoss,
+                             style: StrokeStyle(lineWidth: 1.5))
+                }
+                runLines(percentPoints, axis: "Elapsed",
+                         name: "Charge %",
+                         color: .mwWireless,
+                         style: StrokeStyle(lineWidth: 1.4, dash: [2, 2]))
+                // Shade the stretches where iOS was thermally throttling, which is
+                // where the curve usually falls off a cliff.
+                ForEach(samples.filter(\.throttled)) { sample in
+                    RectangleMark(x: .value("Elapsed", sample.offset),
+                                  yStart: .value("Watts", 0),
+                                  yEnd: .value("Watts", powerTop),
+                                  width: .fixed(2))
+                        .foregroundStyle(Color.mwDanger.opacity(0.12))
+                }
+                if let selected {
+                    RuleMark(x: .value("Elapsed", selected.offset))
+                        .foregroundStyle(Color.mwMuted.opacity(0.65))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                }
+            }
+            .chartYScale(domain: 0...powerTop)
+            .chartXSelection(value: $selectedOffset)
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                    AxisGridLine().foregroundStyle(Color.mwGrid)
+                    AxisValueLabel {
+                        if let seconds = value.as(Double.self) {
+                            Text(Formatting.duration(seconds)).mwMono(size: 9).foregroundStyle(Color.mwMuted)
+                        }
                     }
                 }
             }
-        }
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
-                AxisGridLine().foregroundStyle(Color.mwGrid)
-                AxisValueLabel {
-                    if let watts = value.as(Double.self) {
-                        Text(verbatim: "\(Int(watts))W").mwMono(size: 9).foregroundStyle(Color.mwMuted)
+            .chartYAxis {
+                AxisMarks(position: .leading, values: [0.0, powerTop * 0.5, powerTop]) { value in
+                    AxisValueLabel {
+                        if let mapped = value.as(Double.self) {
+                            if showVoltage {
+                                let volts = Int((mapped / powerTop * voltTop).rounded())
+                                Text(verbatim: "\(volts)V").mwMono(size: 9).foregroundStyle(Color.mwLoss)
+                            } else {
+                                let pct = Int((mapped / powerTop * 100).rounded())
+                                Text(verbatim: "\(pct)%").mwMono(size: 9).foregroundStyle(Color.mwWireless)
+                            }
+                        }
+                    }
+                }
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine().foregroundStyle(Color.mwGrid)
+                    AxisValueLabel {
+                        if let watts = value.as(Double.self) {
+                            Text(verbatim: "\(Int(watts))W").mwMono(size: 9).foregroundStyle(Color.mwMuted)
+                        }
                     }
                 }
             }
+            .chartLegend(.hidden)
+            .frame(height: height)
+            .clipped()
         }
-        .chartLegend(.hidden)
-        .frame(height: height)
-        .clipped()
     }
 }
 

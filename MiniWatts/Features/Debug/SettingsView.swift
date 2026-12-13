@@ -23,6 +23,7 @@ struct SettingsView: View {
                                       layout: $floatingMeter.layout,
                                       temperatureSelection: $floatingMeter.temperatureSelection)
                         capacityPanel(capacity: $monitor.configuredBatteryWattHours)
+                        compensationPanel(enabled: $monitor.dualPathCompensationEnabled)
                         devicePanel
                         aboutPanel
                         rawDataLink
@@ -271,6 +272,22 @@ struct SettingsView: View {
                     EmptyNote(text: "IOKit reported a design capacity of \(designCapacity) mAh on this system, so that value is being used instead.",
                               systemImage: "checkmark.circle")
                 }
+            }
+        }
+    }
+
+    private func compensationPanel(enabled: Binding<Bool>) -> some View {
+        Panel("High-power sensor compensation", systemImage: "bolt.badge.checkmark") {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: enabled) {
+                    Text("iPhone 18 Pro dual-path 2× compensation")
+                        .font(.system(size: 14, weight: .medium))
+                }
+                .tint(.mwAccent)
+                Text("On iPhone 18 Pro / Pro Max above ~30 W, iOS only exposes one of the two charging paths, so IQ0u and IQ0B read half. When enabled, MiniWatts detects dual-path charging via PMU current split, split-path handoff, or battery-level rate verification and doubles the displayed power and energy. Uncompensated sensor values stay in Raw data.")
+                    .font(.caption)
+                    .foregroundStyle(Color.mwMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

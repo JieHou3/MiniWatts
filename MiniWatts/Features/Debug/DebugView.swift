@@ -306,7 +306,13 @@ struct DebugView: View {
             powerLines.append(String(format: "input sensors = %.2f W, into cell = %.2f W — input excluded from derived values: less than the cell receives",
                                      partial, cell))
         }
-        if monitor.snapshot.mayReadHalfInput {
+        if monitor.snapshot.isDualPathCompensated,
+           let reason = monitor.snapshot.dualPathCompensationReason,
+           let rawIn = monitor.snapshot.rawInputWatts,
+           let compIn = monitor.snapshot.inputWatts {
+            powerLines.append(String(format: "dual-path 2× compensation = active (%@), raw input = %.2f W, compensated = %.2f W",
+                                     reason.rawValue, rawIn, compIn))
+        } else if monitor.snapshot.mayReadHalfInput {
             powerLines.append("iPhone19,x on a wired profile above 30 W — readings may be about half; cable figures withheld")
         }
         if let check = monitor.levelRateCheck {

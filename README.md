@@ -35,6 +35,11 @@ Forked from [ResistanceTo/MiniWatts](https://github.com/ResistanceTo/MiniWatts) 
   - Skips fixed-PDO 5% voltage-sag warnings (`isInputSagging`) while AVS/APDO dynamic voltage stepping is active.
   - Includes protocol, negotiated contract, and active menu index summaries in **Raw data** dumps.
   - Full English and Simplified Chinese localization for all new UI copy.
+- **Session History Voltage & Battery Level Curves**:
+  - Plots **Voltage (V)** (amber, leading axis) and **Battery Level (%)** (purple dashed) directly on the charging power history chart (`In progress` and `Charge curve`), with interactive touch scrubbing to inspect exact watts, voltage, and battery % at any second `n`.
+- **iPhone 18 Pro / Pro Max Dual-Path 2× Compensation (> ~30 W)**:
+  - Automatically detects when `iPhone19,x` switches into dual-path charging above ~30 W (where `IQ0u` and `IQ0B` each see half of the real current) via `PMUConfiguration` current split, split-path handoff signature, or `LevelRateCheck` verification against raw cell sensors.
+  - Compensates displayed power and integrated energy by `2×` with a clear `2× est.` indicator (and a toggle in **Settings**; raw uncompensated readings remain in **Raw data**).
 
 ## Install
 

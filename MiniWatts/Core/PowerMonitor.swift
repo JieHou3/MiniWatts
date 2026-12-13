@@ -85,6 +85,13 @@ final class PowerMonitor {
     /// The scale every temperature on screen is written in.
     var temperatureUnit: TemperatureDisplayUnit { temperatureUnitSetting.resolved }
 
+    /// Whether to apply 2× dual-path power compensation on `iPhone19,x` when
+    /// `PMUConfiguration` split, split-path handoff, or `LevelRateCheck` confirms
+    /// the sensors are seeing only one of two charging paths above ~30 W.
+    var dualPathCompensationEnabled: Bool {
+        didSet { UserDefaults.standard.set(dualPathCompensationEnabled, forKey: Self.dualPathCompensationKey) }
+    }
+
     let thermal = ThermalMonitor()
 
     /// Called at the end of every tick. `RootView` installs it and fans the reading
@@ -155,6 +162,7 @@ final class PowerMonitor {
     private static let keepAwakeKey = "keepScreenAwakeWhileCharging"
     private static let liveActivityKey = "showsLiveActivityWhileCharging"
     private static let liveActivityMetricKey = "liveActivityMetric"
+    private static let dualPathCompensationKey = "dualPathCompensationEnabled"
     private static let liveWindow = 180
     private static let holdDebounceInterval: TimeInterval = 30
     private static let maximumRateObservationGap: TimeInterval = 120
@@ -199,6 +207,9 @@ final class PowerMonitor {
     private var holdCandidate: ChargeHoldState?
     private var holdCandidateSince: Date?
     private var sensorServiceCount: Int = 0
+    private var sawHighSinglePathPower = false
+    private var splitDropoutSince: Date?
+    private var onsetSplitActive = false
     /// Why the session history came up empty, when the file was there and could not
     /// be read. Kept apart from `diagnostics` because that list is rebuilt whenever
     /// the sensor count changes — on the first plug event, an appended line was gone.
@@ -216,6 +227,7 @@ final class PowerMonitor {
             .flatMap(LiveActivityMetric.init(rawValue:)) ?? .chargingPower
         temperatureUnitSetting = defaults.string(forKey: TemperatureUnitSetting.storageKey)
             .flatMap(TemperatureUnitSetting.init(rawValue:)) ?? .automatic
+        dualPathCompensationEnabled = defaults.object(forKey: Self.dualPathCompensationKey) as? Bool ?? true
         sensorServiceCount = probeService.initialServiceCount
         collectDiagnostics()
         Task { await loadStoredSessions() }
@@ -285,7 +297,9 @@ final class PowerMonitor {
         let result = await probeService.read(lastExternalConnected: lastExternalConnected,
                                              periodicRescan: tick % 15 == 0)
         guard !Task.isCancelled else { return }
-        let current = stabilizedHoldSnapshot(result.snapshot)
+        let stabilized = stabilizedHoldSnapshot(result.snapshot)
+        updateRateEstimate(stabilized)
+        let current = dualPathCompensatedSnapshot(stabilized)
         // Only Raw data reads this. It used to be assigned under `#if DEBUG`, when that
         // screen was Debug-only; now that the page ships, the guard made its "powerd
         // power sources" panel report none in every release build — a false statement
@@ -303,7 +317,6 @@ final class PowerMonitor {
         }
 
         appendLive(current)
-        updateRateEstimate(current)
         resistance.add(current)
         pathResistance = resistance.estimate
         updateSession(current)
@@ -399,9 +412,13 @@ final class PowerMonitor {
 
         if snapshot.date.timeIntervalSince(lastSampleWrite) >= SessionStore.sampleInterval {
             lastSampleWrite = snapshot.date
+            let inputVoltage = snapshot.isWirelessInput
+                ? (snapshot.wirelessInputVoltage ?? snapshot.adapterVoltageMillivolts.map { Double($0) / 1000 })
+                : (snapshot.usbInputVoltage ?? snapshot.adapterVoltageMillivolts.map { Double($0) / 1000 })
             session.samples.append(ChargeSample(offset: snapshot.date.timeIntervalSince(session.start),
                                                 inputWatts: snapshot.inputWatts,
                                                 batteryWatts: snapshot.batteryWatts,
+                                                inputVoltage: inputVoltage,
                                                 percent: snapshot.percent ?? session.endPercent,
                                                 batteryTemperature: snapshot.batteryTemperature,
                                                 hottestTemperature: snapshot.hottestSensor?.value,
@@ -533,6 +550,65 @@ final class PowerMonitor {
         return adjusted
     }
 
+    // MARK: Dual-path compensation
+
+    /// Detects when an `iPhone19,x` has entered the dual-path charging mode above
+    /// ~30 W (where `IQ0u` and `IQ0B` each see only one of two paths) and applies
+    /// 2× compensation when enabled. `LevelRateCheck` always integrates raw
+    /// uncompensated cell power so physics verification never feeds back on itself.
+    private func dualPathCompensatedSnapshot(_ snapshot: PowerSnapshot) -> PowerSnapshot {
+        guard snapshot.mayReadHalfInput, snapshot.isCharging, !snapshot.isChargingOnHold else {
+            sawHighSinglePathPower = false
+            splitDropoutSince = nil
+            onsetSplitActive = false
+            return snapshot
+        }
+
+        let rawIn = snapshot.rawInputWatts ?? 0
+        let percent = snapshot.percent ?? 0
+        if levelRateCheck?.verdict == .agrees || (percent >= 80 && rawIn < 14.0) {
+            onsetSplitActive = false
+            splitDropoutSince = nil
+            if percent >= 80 && rawIn < 14.0 { sawHighSinglePathPower = false }
+        } else if !onsetSplitActive {
+            if rawIn >= 24.0 {
+                sawHighSinglePathPower = true
+                splitDropoutSince = nil
+            } else if sawHighSinglePathPower, rawIn < 12.0 {
+                splitDropoutSince = splitDropoutSince ?? snapshot.date
+            } else if let dropStart = splitDropoutSince,
+                      snapshot.date.timeIntervalSince(dropStart) <= 10,
+                      rawIn >= 14.0, rawIn <= 29.5, percent < 78,
+                      let measuredI = snapshot.usbInputCurrent,
+                      let contractI = snapshot.adapterCurrentMilliamps, contractI >= 2_500 {
+                let ratio = measuredI / (Double(contractI) / 1000.0)
+                if (0.40...0.58).contains(ratio) {
+                    onsetSplitActive = true
+                    splitDropoutSince = nil
+                }
+            }
+        }
+
+        guard dualPathCompensationEnabled else { return snapshot }
+        if levelRateCheck?.verdict == .agrees { return snapshot }
+
+        let reason: DualPathCompensationReason?
+        if snapshot.isPMUSplitPathActive {
+            reason = .pmuSplit
+        } else if levelRateCheck?.verdict == .sensorsShort, rawIn >= 13.0 {
+            reason = .levelRateCheck
+        } else if onsetSplitActive, rawIn >= 14.0 {
+            reason = .onsetSignature
+        } else {
+            reason = nil
+        }
+
+        guard let reason else { return snapshot }
+        var adjusted = snapshot
+        adjusted.setDualPathCompensation(reason)
+        return adjusted
+    }
+
     // MARK: Rate estimate
 
     /// Tracks 1 % transitions and converts the slope into watts. Two transitions
@@ -601,7 +677,7 @@ final class PowerMonitor {
     /// ends count; `cellSeconds` records how much that was, so a stretch the sensors
     /// were missing from is visible as missing rather than read as zero.
     private func integrateCellEnergy(_ snapshot: PowerSnapshot) {
-        guard snapshot.isCharging, let watts = snapshot.batteryWatts else {
+        guard snapshot.isCharging, let watts = snapshot.rawBatteryWatts else {
             lastCellSample = nil
             return
         }

@@ -84,7 +84,15 @@ struct SessionsView: View {
                            unit: "%", size: 21)
                 }
                 if !session.samples.isEmpty {
-                    SessionPowerChart(samples: session.samples, height: 110)
+                    SessionPowerChart(samples: session.samples, height: 150)
+                    FlowRow(spacing: 12) {
+                        LegendDot(color: .mwAccent, text: "From charger")
+                        LegendDot(color: .mwBattery, text: "Into battery", dashed: true)
+                        if session.samples.contains(where: { $0.inputVoltage != nil }) {
+                            LegendDot(color: .mwLoss, text: "Voltage")
+                        }
+                        LegendDot(color: .mwWireless, text: "Charge %", dashed: true)
+                    }
                 }
             }
         }
@@ -239,10 +247,14 @@ struct SessionDetailView: View {
                 EmptyNote(text: "This session ended before the first sample was written.")
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    SessionPowerChart(samples: session.samples)
-                    HStack(spacing: 14) {
+                    SessionPowerChart(samples: session.samples, height: 185)
+                    FlowRow(spacing: 12) {
                         LegendDot(color: .mwAccent, text: "From charger")
                         LegendDot(color: .mwBattery, text: "Into battery", dashed: true)
+                        if session.samples.contains(where: { $0.inputVoltage != nil }) {
+                            LegendDot(color: .mwLoss, text: "Voltage")
+                        }
+                        LegendDot(color: .mwWireless, text: "Charge %", dashed: true)
                         if session.throttledFraction > 0 {
                             LegendDot(color: .mwDanger.opacity(0.4), text: "Throttled")
                         }

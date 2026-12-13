@@ -11,6 +11,13 @@ nonisolated enum ChargeHoldState: String, Codable, Hashable, Sendable {
     case unknown
 }
 
+/// Why `PowerSnapshot` is applying 2× dual-path compensation on `iPhone19,x`.
+nonisolated enum DualPathCompensationReason: String, Hashable, Sendable {
+    case pmuSplit
+    case levelRateCheck
+    case onsetSignature
+}
+
 /// One advertised USB-PD / HVC power profile from the adapter's menu.
 nonisolated struct PDProfile: Identifiable, Hashable, Sendable {
     nonisolated enum Kind: String, Hashable, Sendable {
@@ -226,8 +233,8 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
     let batteryRailVoltage: Double?
     let batteryRailCurrent: Double?
 
-    /// Power arriving from the adapter, in watts. Voltage × current at the port,
-    /// or at the coil when charging wirelessly.
+    /// Raw uncompensated power arriving from the adapter, in watts. Voltage × current
+    /// at the port, or at the coil when charging wirelessly.
     ///
     /// Wireless usually stops at nil on purpose. powerd does report the pad's
     /// voltage and current, but those are the negotiated ceiling and do not move
@@ -235,7 +242,7 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
     ///
     /// Also nil when the sensors answered but their product cannot be the whole
     /// input — see `partialInputWatts`.
-    let inputWatts: Double?
+    let rawInputWatts: Double?
     /// What the input sensors multiply out to when that cannot be all of the input:
     /// more power is reaching the cell than they account for. nil whenever
     /// `inputWatts` is trusted, or there was nothing to multiply.
@@ -247,13 +254,16 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
     /// the figure is kept for Raw data and for saying why the input is missing, and
     /// is otherwise treated as no reading: nothing is integrated or derived from it.
     let partialInputWatts: Double?
-    /// Power crossing into (+) or out of (−) the battery, in watts.
-    let batteryWatts: Double?
+    /// Raw uncompensated power crossing into (+) or out of (−) the battery, in watts.
+    let rawBatteryWatts: Double?
 
     private let zoneHottest: [ThermalZone: HIDSensors.Reading]
     /// Set by `PowerMonitor` after a short debounce. Standalone reads (widgets,
     /// Shortcuts) leave this nil and use the sensor evidence directly.
     private var holdStateOverride: ChargeHoldState?
+    /// Set by `PowerMonitor` when an `iPhone19,x` is verified/detected to be
+    /// charging over the dual-path mode where `IQ0u` and `IQ0B` each read half.
+    private var dualPathReason: DualPathCompensationReason?
 
     init(date: Date = .now,
          registry: [String: Any] = [:],
@@ -268,6 +278,7 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
         self.sensors = sensors
         self.chargeStatus = chargeStatus
         self.holdStateOverride = nil
+        self.dualPathReason = nil
         let externalConnected = Self.externalConnected(registry: registry, powerSource: powerSource)
         let readings = Self.mergingCopies(sensors)
         self.readings = readings
@@ -353,13 +364,13 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
         } else {
             cellWatts = nil
         }
-        batteryWatts = cellWatts
+        rawBatteryWatts = cellWatts
 
         if let sensed = sensedInputWatts, let cell = cellWatts, Self.exceedsInput(cell: cell, input: sensed) {
-            inputWatts = nil
+            rawInputWatts = nil
             partialInputWatts = sensed
         } else {
-            inputWatts = sensedInputWatts
+            rawInputWatts = sensedInputWatts
             partialInputWatts = nil
         }
 
@@ -679,8 +690,30 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
 
     // MARK: - Merged power
 
+    /// Power arriving from the adapter, in watts, compensated 2× when dual-path
+    /// mode is detected on `iPhone19,x`.
+    var inputWatts: Double? {
+        rawInputWatts.map { isDualPathCompensated ? $0 * 2 : $0 }
+    }
+
+    /// Power crossing into (+) or out of (−) the battery, in watts, compensated 2×
+    /// when dual-path mode is detected on `iPhone19,x`.
+    var batteryWatts: Double? {
+        rawBatteryWatts.map { isDualPathCompensated ? $0 * 2 : $0 }
+    }
+
+    var dualPathCompensationReason: DualPathCompensationReason? { dualPathReason }
+    var isDualPathCompensated: Bool { dualPathReason != nil }
+
+    mutating func setDualPathCompensation(_ reason: DualPathCompensationReason?) {
+        dualPathReason = reason
+    }
+
     var batteryVoltage: Double? { registryVoltage ?? batteryRailVoltage }
     var batteryCurrent: Double? { registryCurrent ?? batteryRailCurrent }
+    var effectiveBatteryCurrent: Double? {
+        batteryCurrent.map { isDualPathCompensated ? $0 * 2 : $0 }
+    }
 
     /// Share of measured adapter power that reaches the cell. The remainder also
     /// includes the phone's own system load, so this is charge-path efficiency.
@@ -749,6 +782,19 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
     }
 
     var adapterPowerTier: Int? { int("AdapterPowerTier", in: adapter) }
+    var adapterPMUConfiguration: Int? { int("PMUConfiguration", in: adapter) }
+
+    /// True when an `iPhone19,x` reports `PMUConfiguration` at half of `Current`
+    /// while charging at high power (seen on iPhone 18 Pro SPR AVS: `PMUConfiguration = 1500`,
+    /// `Current = 3000`, `rawInputWatts ≈ 26 W` while real input is ~52 W).
+    var isPMUSplitPathActive: Bool {
+        guard mayReadHalfInput, isCharging,
+              let pmu = adapterPMUConfiguration, pmu > 0,
+              let current = adapterCurrentMilliamps, current >= 2_500,
+              let rawIn = rawInputWatts, rawIn >= 14.0 else { return false }
+        if let percent, percent >= 80, rawIn < 18.0 { return false }
+        return Double(pmu) / Double(current) <= 0.55
+    }
 
     // MARK: - The cable, by its effect
 
