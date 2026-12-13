@@ -128,11 +128,13 @@ struct DebugView: View {
                     .tint(.mwAccent)
                     EmptyNote(text: "Lists every service the HID event system exposes, matched or not, with its usage page and usage. This is how the power and temperature sensors were found in the first place.")
                 } else {
-                    ForEach(inventory.filter { matches($0.name, String(format: "0x%04x", $0.usagePage)) }) { service in
-                        HStack {
-                            Text(service.name).mwMono(size: 11).lineLimit(1)
+                    ForEach(inventory.filter { matches($0.name, $0.key, $0.transport ?? "", String(format: "0x%04x", $0.usagePage)) }) { service in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(verbatim: service.key.isEmpty ? service.name : "\(service.name) (\(service.key))")
+                                .mwMono(size: 11)
+                                .lineLimit(1)
                             Spacer(minLength: 8)
-                            Text(String(format: "0x%04x / %d", service.usagePage, service.usage))
+                            Text(verbatim: Self.inventorySummary(service))
                                 .mwMono(size: 10)
                                 .foregroundStyle(Color.mwMuted)
                         }
@@ -306,14 +308,12 @@ struct DebugView: View {
             powerLines.append(String(format: "input sensors = %.2f W, into cell = %.2f W — input excluded from derived values: less than the cell receives",
                                      partial, cell))
         }
-        if monitor.snapshot.isDualPathCompensated,
-           let reason = monitor.snapshot.dualPathCompensationReason,
-           let rawIn = monitor.snapshot.rawInputWatts,
-           let compIn = monitor.snapshot.inputWatts {
-            powerLines.append(String(format: "dual-path 2× compensation = active (%@), raw input = %.2f W, compensated = %.2f W",
-                                     reason.rawValue, rawIn, compIn))
-        } else if monitor.snapshot.mayReadHalfInput {
+        if monitor.snapshot.mayReadHalfInput {
             powerLines.append("iPhone19,x on a wired profile above 30 W — readings may be about half; cable figures withheld")
+        }
+        if let pmu = monitor.snapshot.adapterPMUConfiguration {
+            let contractText = monitor.snapshot.adapterCurrentMilliamps.map(String.init) ?? "—"
+            powerLines.append("PMUConfiguration = \(pmu) mA (contract Current = \(contractText) mA)")
         }
         if let check = monitor.levelRateCheck {
             powerLines.append(String(format: "level check: +%d%% in %.0f s = %.2f W at %.2f Wh, cell sensors %.2f W, ratio %.2f — %@",
@@ -326,7 +326,10 @@ struct DebugView: View {
         }
         if !inventory.isEmpty {
             lines.append("\n# HID inventory")
-            lines.append(contentsOf: inventory.map { String(format: "%@  0x%04x / %d", $0.name, $0.usagePage, $0.usage) })
+            lines.append(contentsOf: inventory.map { service in
+                let head = service.key.isEmpty ? service.name : "\(service.name) (\(service.key))"
+                return "\(head)  \(Self.inventorySummary(service))"
+            })
         }
         if accessory == nil {
             // A silently absent section reads like a probe that found nothing, which
@@ -375,5 +378,19 @@ struct DebugView: View {
             lines.append(contentsOf: device.raw.keys.sorted().map { "\($0) = \(device.raw[$0] ?? "")" })
         }
         return lines.joined(separator: "\n")
+    }
+
+    private static func inventorySummary(_ service: HIDSensors.ServiceInfo) -> String {
+        var parts = [String(format: "0x%04x / %d", service.usagePage, service.usage)]
+        if let transport = service.transport, !transport.isEmpty {
+            parts.append(transport)
+        }
+        if let value = service.powerValue {
+            parts.append(String(format: "pwr=%.3f", value))
+        }
+        if let pType = service.powerType, let subType = service.powerSubType, (pType != 0 || subType != 0) {
+            parts.append("type=\(pType)/\(subType)")
+        }
+        return parts.joined(separator: " · ")
     }
 }

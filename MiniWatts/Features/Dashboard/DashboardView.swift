@@ -51,9 +51,7 @@ struct DashboardView: View {
                     if snapshot.isWirelessInput {
                         Pill(text: Text("MagSafe"), systemImage: "wave.3.right", tint: .mwWireless)
                     }
-                    if snapshot.isDualPathCompensated {
-                        Pill(text: Text("2× est."), systemImage: "bolt.fill", tint: .mwAccent)
-                    } else if monitor.levelRateCheck?.verdict == .sensorsShort {
+                    if monitor.levelRateCheck?.verdict == .sensorsShort {
                         Pill(text: Text("reading low"), systemImage: "exclamationmark.triangle.fill", tint: .mwDanger)
                     } else if InputShortfallNotes.applies(to: snapshot, check: monitor.levelRateCheck) {
                         Pill(text: Text("may read half"), systemImage: "exclamationmark.triangle", tint: .mwLoss)
@@ -150,9 +148,9 @@ struct DashboardView: View {
                            value: snapshot.batteryVoltage.map { String(format: "%.2f", $0) } ?? "—",
                            unit: "V", size: 20)
                     Metric(caption: "Cell current",
-                           value: snapshot.effectiveBatteryCurrent.map { String(format: "%.2f", $0) } ?? "—",
+                           value: snapshot.batteryCurrent.map { String(format: "%.2f", $0) } ?? "—",
                            unit: "A",
-                           tint: (snapshot.effectiveBatteryCurrent ?? 0) > 0 ? .mwBattery : .primary,
+                           tint: (snapshot.batteryCurrent ?? 0) > 0 ? .mwBattery : .primary,
                            size: 20)
                     Metric(caption: "Cell temp",
                            value: snapshot.batteryTemperature.map { monitor.temperatureUnit.number($0) } ?? "—",
@@ -229,9 +227,7 @@ struct DashboardView: View {
                            tint: .mwAccent,
                            footnote: snapshot.isWirelessInput
                                ? Text(verbatim: "coil voltage × current")
-                               : (snapshot.isDualPathCompensated
-                                   ? Text("2× estimated (dual-path)")
-                                   : Text(verbatim: "Charger VQ0u × IQ0u")),
+                               : Text(verbatim: "Charger VQ0u × IQ0u"),
                            size: 22)
                     Metric(caption: "Into cell",
                            value: snapshot.batteryWatts.map { Formatting.watts(max($0, 0)) } ?? "—",

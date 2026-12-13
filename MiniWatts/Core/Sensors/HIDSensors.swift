@@ -61,8 +61,13 @@ nonisolated final class HIDSensors {
     /// One HID service as the system reports it, before any value is read.
     struct ServiceInfo: Identifiable, Hashable, Sendable {
         let name: String
+        let key: String
+        let transport: String?
         let usagePage: Int
         let usage: Int
+        let powerValue: Double?
+        let powerType: Int?
+        let powerSubType: Int?
         /// Names and usage pairs can repeat. Keep the discovery index in the
         /// identity so DebugView does not collapse duplicate services into one row.
         let index: Int
@@ -75,6 +80,7 @@ nonisolated final class HIDSensors {
     private typealias CopyPropertyFn = @convention(c) (CFTypeRef, CFString) -> Unmanaged<CFTypeRef>?
     private typealias CopyEventFn = @convention(c) (CFTypeRef, Int64, Int32, Int64) -> Unmanaged<CFTypeRef>?
     private typealias GetFloatFn = @convention(c) (CFTypeRef, Int32) -> Double
+    private typealias GetIntFn = @convention(c) (CFTypeRef, Int32) -> Int64
 
     private static let powerEventType: Int64 = 25       // kIOHIDEventTypePower
     private static let temperatureEventType: Int64 = 15 // kIOHIDEventTypeTemperature
@@ -85,6 +91,7 @@ nonisolated final class HIDSensors {
         let ref: CFTypeRef
         let name: String
         let key: String
+        let transport: String?
         let usagePage: Int
         let usage: Int
         let eventType: Int64
@@ -96,6 +103,7 @@ nonisolated final class HIDSensors {
     private let copyProperty: CopyPropertyFn
     private let copyEvent: CopyEventFn
     private let getFloat: GetFloatFn
+    private let getInt: GetIntFn?
     private var services: [Service] = []
 
     init?() {
@@ -117,6 +125,7 @@ nonisolated final class HIDSensors {
         self.copyProperty = copyProperty
         self.copyEvent = copyEvent
         self.getFloat = getFloat
+        self.getInt = sym("IOHIDEventGetIntegerValue", GetIntFn.self)
         rescan()
     }
 
@@ -179,13 +188,35 @@ nonisolated final class HIDSensors {
         // nothing, which is why this used to come back empty and the button in the
         // debug view looked dead.
         let all = discover(matching: nil, eventType: 0).enumerated().map { index, service in
-            ServiceInfo(name: service.name,
-                        usagePage: service.usagePage,
-                        usage: service.usage,
-                        index: index)
+            var powerValue: Double?
+            var powerType: Int?
+            var powerSubType: Int?
+            let lower = service.name.lowercased()
+            let isPowerCandidate = service.usagePage == Self.powerUsagePage
+                || service.usagePage == 0x0084
+                || service.usagePage == 0x0085
+                || (service.usagePage >= 0xff00 && (lower.contains("charg") || lower.contains("batt") || lower.contains("pmu") || lower.contains("pwr")))
+            if isPowerCandidate,
+               let event = copyEvent(service.ref, Self.powerEventType, 0, 0)?.takeRetainedValue() {
+                let value = getFloat(event, Int32(Self.powerEventType << 16))
+                if value.isFinite { powerValue = value }
+                if let getInt {
+                    powerType = Int(getInt(event, Int32((Self.powerEventType << 16) | 1)))
+                    powerSubType = Int(getInt(event, Int32((Self.powerEventType << 16) | 2)))
+                }
+            }
+            return ServiceInfo(name: service.name,
+                               key: service.key,
+                               transport: service.transport,
+                               usagePage: service.usagePage,
+                               usage: service.usage,
+                               powerValue: powerValue,
+                               powerType: powerType,
+                               powerSubType: powerSubType,
+                               index: index)
         }
         rescan() // the matching dictionary is client state; put it back
-        return all.sorted { ($0.usagePage, $0.usage, $0.name) < ($1.usagePage, $1.usage, $1.name) }
+        return all.sorted { ($0.usagePage, $0.usage, $0.name, $0.key) < ($1.usagePage, $1.usage, $1.name, $1.key) }
     }
 
     /// The four-character SMC key packed into a `LocationID`, or "" when the number is
@@ -205,10 +236,12 @@ nonisolated final class HIDSensors {
                 (copyProperty(ref, key as CFString)?.takeRetainedValue() as? NSNumber)?.intValue ?? 0
             }
             let name = copyProperty(ref, "Product" as CFString)?.takeRetainedValue() as? String ?? "?"
+            let transport = copyProperty(ref, "Transport" as CFString)?.takeRetainedValue() as? String
             let location = (copyProperty(ref, "LocationID" as CFString)?.takeRetainedValue() as? NSNumber)?.uint32Value ?? 0
             return Service(ref: ref,
                            name: name,
                            key: Self.smcKey(location),
+                           transport: transport,
                            usagePage: number("PrimaryUsagePage"),
                            usage: number("PrimaryUsage"),
                            eventType: eventType)

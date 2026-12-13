@@ -145,7 +145,7 @@ nonisolated final class EnergyAccumulator {
         let sample = Sample(date: snapshot.date,
                             inputWatts: snapshot.inputWatts,
                             batteryWatts: snapshot.batteryWatts.map { max($0, 0) },
-                            batteryAmps: snapshot.effectiveBatteryCurrent.map { max($0, 0) })
+                            batteryAmps: snapshot.batteryCurrent.map { max($0, 0) })
         defer { previous = sample }
         guard let previous else { return }
 

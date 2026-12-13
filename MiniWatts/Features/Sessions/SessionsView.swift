@@ -84,14 +84,25 @@ struct SessionsView: View {
                            unit: "%", size: 21)
                 }
                 if !session.samples.isEmpty {
-                    SessionPowerChart(samples: session.samples, height: 150)
+                    SessionPowerChart(samples: session.samples,
+                                      height: 150,
+                                      showVoltage: monitor.showVoltageCurve,
+                                      showBatteryLevel: monitor.showBatteryLevelCurve)
                     FlowRow(spacing: 12) {
                         LegendDot(color: .mwAccent, text: "From charger")
                         LegendDot(color: .mwBattery, text: "Into battery", dashed: true)
                         if session.samples.contains(where: { $0.inputVoltage != nil }) {
-                            LegendDot(color: .mwLoss, text: "Voltage")
+                            Button { monitor.showVoltageCurve.toggle() } label: {
+                                LegendDot(color: .mwLoss, text: "Voltage")
+                                    .opacity(monitor.showVoltageCurve ? 1 : 0.38)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        LegendDot(color: .mwWireless, text: "Charge %", dashed: true)
+                        Button { monitor.showBatteryLevelCurve.toggle() } label: {
+                            LegendDot(color: .mwWireless, text: "Charge %", dashed: true)
+                                .opacity(monitor.showBatteryLevelCurve ? 1 : 0.38)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -247,14 +258,25 @@ struct SessionDetailView: View {
                 EmptyNote(text: "This session ended before the first sample was written.")
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    SessionPowerChart(samples: session.samples, height: 185)
+                    SessionPowerChart(samples: session.samples,
+                                      height: 185,
+                                      showVoltage: monitor.showVoltageCurve,
+                                      showBatteryLevel: monitor.showBatteryLevelCurve)
                     FlowRow(spacing: 12) {
                         LegendDot(color: .mwAccent, text: "From charger")
                         LegendDot(color: .mwBattery, text: "Into battery", dashed: true)
                         if session.samples.contains(where: { $0.inputVoltage != nil }) {
-                            LegendDot(color: .mwLoss, text: "Voltage")
+                            Button { monitor.showVoltageCurve.toggle() } label: {
+                                LegendDot(color: .mwLoss, text: "Voltage")
+                                    .opacity(monitor.showVoltageCurve ? 1 : 0.38)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        LegendDot(color: .mwWireless, text: "Charge %", dashed: true)
+                        Button { monitor.showBatteryLevelCurve.toggle() } label: {
+                            LegendDot(color: .mwWireless, text: "Charge %", dashed: true)
+                                .opacity(monitor.showBatteryLevelCurve ? 1 : 0.38)
+                        }
+                        .buttonStyle(.plain)
                         if session.throttledFraction > 0 {
                             LegendDot(color: .mwDanger.opacity(0.4), text: "Throttled")
                         }

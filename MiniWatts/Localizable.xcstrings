@@ -653,26 +653,6 @@
         }
       }
     },
-    "2× est." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "2× 估算"
-          }
-        }
-      }
-    },
-    "2× estimated (dual-path)" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "双路 2× 估算"
-          }
-        }
-      }
-    },
     "A charge session survives the app being backgrounded: it ends when you unplug, not when you switch away. Any stretch the app missed is left out of the totals rather than estimated, and the session says how much of itself was actually measured." : {
       "localizations" : {
         "zh-Hans" : {
@@ -2919,36 +2899,6 @@
         }
       }
     },
-    "Dual-path 2× compensation active (PMU current split): raw sensors read %@ W while charging over two paths above 30 W. Disable in Settings to show raw half readings." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已启用双路 2× 功率补偿（检测到 PMU 电流分流）：超过 30 W 进入双路充电时传感器原始读数为 %@ W。如需查看未补偿的一半读数，可在“设置”中关闭。"
-          }
-        }
-      }
-    },
-    "Dual-path 2× compensation active (split-path handoff): raw sensors read %@ W while charging above 30 W. Disable in Settings to show raw half readings." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已启用双路 2× 功率补偿（检测到双路切换）：超过 30 W 时传感器原始读数为 %@ W。如需查看未补偿的一半读数，可在“设置”中关闭。"
-          }
-        }
-      }
-    },
-    "Dual-path 2× compensation active (verified by battery level rate): raw sensors read %@ W while charging above 30 W. Disable in Settings to show raw half readings." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已启用双路 2× 功率补偿（已由电量上升速率核对确认）：超过 30 W 时传感器原始读数为 %@ W。如需查看未补偿的一半读数，可在“设置”中关闭。"
-          }
-        }
-      }
-    },
     "The input sensors read %@ W while %@ W is reaching the cell, so on this model they see only part of what comes in. That figure is not shown as the input, and nothing is worked out from it." : {
       "localizations" : {
         "zh-Hans" : {
@@ -2989,12 +2939,12 @@
         }
       }
     },
-    "High-power sensor compensation" : {
+    "History chart" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "高功率传感器补偿"
+            "value" : "历史曲线图"
           }
         }
       }
@@ -3005,16 +2955,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "iOS 在 UsbHvcMenu 中仅按上限电压和电流上报 AVS 档位；MiniWatts 会结合 USB-PD 规格顺序与当前协商电压识别 AVS。"
-          }
-        }
-      }
-    },
-    "iPhone 18 Pro dual-path 2× compensation" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone 18 Pro 双路 2× 功率补偿"
           }
         }
       }
@@ -3049,22 +2989,22 @@
         }
       }
     },
-    "On iPhone 18 Pro / Pro Max above ~30 W, iOS only exposes one of the two charging paths, so IQ0u and IQ0B read half. When enabled, MiniWatts detects dual-path charging via PMU current split, split-path handoff, or battery-level rate verification and doubles the displayed power and energy. Uncompensated sensor values stay in Raw data." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 iPhone 18 Pro / Pro Max 上，超过约 30 W 时 iOS 仅暴露其中一路充电电流，导致 IQ0u 与 IQ0B 只读到一半。开启后，MiniWatts 会通过 PMU 电流分流、双路切换特征或电量上升速率核对自动识别双路模式，并将显示的功率和能量按 2× 补偿；未补偿的原始读数仍保留在“原始数据”中。"
-          }
-        }
-      }
-    },
     "Operating at %@ · %@" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前运行 %1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "Overlays input voltage and battery percentage on the charging power history chart. You can also tap their legend items under the chart to toggle them." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在充电功率历史图上叠加输入电压和电池电量曲线，也可以直接点击图表下方的图例项快速开关。"
           }
         }
       }
@@ -3085,6 +3025,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选中档位"
+          }
+        }
+      }
+    },
+    "Show battery level curve (%)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示电池电量曲线（%）"
+          }
+        }
+      }
+    },
+    "Show voltage curve (V)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示电压曲线（V）"
           }
         }
       }

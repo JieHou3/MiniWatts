@@ -134,6 +134,8 @@ struct LivePowerChart: View {
 struct SessionPowerChart: View {
     let samples: [ChargeSample]
     var height: CGFloat = 150
+    var showVoltage: Bool = true
+    var showBatteryLevel: Bool = true
     @State private var selectedOffset: TimeInterval?
 
     private var inputPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, value: \.inputWatts) }
@@ -179,7 +181,8 @@ struct SessionPowerChart: View {
         let input = inputPoints
         let powerTop = ceiling
         let voltTop = voltageCeiling
-        let showVoltage = hasVoltage
+        let displaysVoltage = showVoltage && hasVoltage
+        let displaysBatteryLevel = showBatteryLevel
         let selected = selectedSample
 
         return VStack(alignment: .leading, spacing: 6) {
@@ -198,14 +201,16 @@ struct SessionPowerChart: View {
                             .mwMono(size: 11, weight: .semibold)
                             .foregroundStyle(Color.mwBattery)
                     }
-                    if let voltage = selected.inputVoltage {
+                    if displaysVoltage, let voltage = selected.inputVoltage {
                         Text(verbatim: String(format: "%.2f V", voltage))
                             .mwMono(size: 11, weight: .semibold)
                             .foregroundStyle(Color.mwLoss)
                     }
-                    Text(verbatim: "\(selected.percent)%")
-                        .mwMono(size: 11, weight: .semibold)
-                        .foregroundStyle(Color.mwWireless)
+                    if displaysBatteryLevel {
+                        Text(verbatim: "\(selected.percent)%")
+                            .mwMono(size: 11, weight: .semibold)
+                            .foregroundStyle(Color.mwWireless)
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -225,16 +230,18 @@ struct SessionPowerChart: View {
                          name: "Into battery",
                          color: .mwBattery,
                          style: StrokeStyle(lineWidth: 1.4, dash: [4, 3]))
-                if showVoltage {
+                if displaysVoltage {
                     runLines(voltagePoints, axis: "Elapsed",
                              name: "Voltage",
                              color: .mwLoss,
                              style: StrokeStyle(lineWidth: 1.5))
                 }
-                runLines(percentPoints, axis: "Elapsed",
-                         name: "Charge %",
-                         color: .mwWireless,
-                         style: StrokeStyle(lineWidth: 1.4, dash: [2, 2]))
+                if displaysBatteryLevel {
+                    runLines(percentPoints, axis: "Elapsed",
+                             name: "Charge %",
+                             color: .mwWireless,
+                             style: StrokeStyle(lineWidth: 1.4, dash: [2, 2]))
+                }
                 // Shade the stretches where iOS was thermally throttling, which is
                 // where the curve usually falls off a cliff.
                 ForEach(samples.filter(\.throttled)) { sample in
@@ -263,15 +270,17 @@ struct SessionPowerChart: View {
                 }
             }
             .chartYAxis {
-                AxisMarks(position: .leading, values: [0.0, powerTop * 0.5, powerTop]) { value in
-                    AxisValueLabel {
-                        if let mapped = value.as(Double.self) {
-                            if showVoltage {
-                                let volts = Int((mapped / powerTop * voltTop).rounded())
-                                Text(verbatim: "\(volts)V").mwMono(size: 9).foregroundStyle(Color.mwLoss)
-                            } else {
-                                let pct = Int((mapped / powerTop * 100).rounded())
-                                Text(verbatim: "\(pct)%").mwMono(size: 9).foregroundStyle(Color.mwWireless)
+                if displaysVoltage || displaysBatteryLevel {
+                    AxisMarks(position: .leading, values: [0.0, powerTop * 0.5, powerTop]) { value in
+                        AxisValueLabel {
+                            if let mapped = value.as(Double.self) {
+                                if displaysVoltage {
+                                    let volts = Int((mapped / powerTop * voltTop).rounded())
+                                    Text(verbatim: "\(volts)V").mwMono(size: 9).foregroundStyle(Color.mwLoss)
+                                } else {
+                                    let pct = Int((mapped / powerTop * 100).rounded())
+                                    Text(verbatim: "\(pct)%").mwMono(size: 9).foregroundStyle(Color.mwWireless)
+                                }
                             }
                         }
                     }
