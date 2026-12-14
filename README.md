@@ -40,6 +40,11 @@ Forked from [ResistanceTo/MiniWatts](https://github.com/ResistanceTo/MiniWatts) 
   - Both curves can be toggled independently in **Settings → History chart** or by tapping their legend items directly below the chart.
 - **Uncompensated Sensor Integrity & Extended HID Diagnostics**:
   - Keeps all displayed power, current, and energy values strictly uncompensated (no heuristic `2×` guessing), while expanding **Raw data → HID service inventory** to report SMC `LocationID` keys, `Transport` properties, and `kIOHIDEventTypePower` subfields across all HID usage pages for investigating dual-path sensors on `iPhone19,x`.
+- **Dual-Path + SoC System Load Model & Battery-Level Rate Estimator (Selectable)**:
+  - Models split-path high-power charging on `iPhone19,x` by subtracting live PMU SoC & LDO rail power (`P_sys`) rather than naive `2×`: primary path `Q0` supplies `P_sys` plus half of battery charge while the secondary path supplies only the other half (`P_in ≈ 2 × P_in_Q0 − P_sys`).
+  - Adds a real-time **Battery-Level Rate Estimator** (`Δ% / Δt ÷ η`, where `η` is measured directly from `Q0` cell/input ratio so `0.5×` cancels out) with configurable `1 s / 3 s / 5 s` refresh cadence and inter-step decay (alongside honest disclosure of iOS 17–27's 5% sandbox reporting granularity).
+  - Supports **Apple iPhone & iPad battery presets**, 2-decimal **battery health / actual capacity %** (e.g. `100.66%`), **charge-limit (`80%–95%`) exclusion**, and **"UI maps limit to 100%"** scaling for adaptive charging plateaus.
+  - Adds **Raw / Dual-path / %-rate** mode switching on the Power tab and Settings, plus dedicated **Power estimation** comparison charts (`LiveEstimatedPowerChart` and interactive `EstimatedPowerChart` in History).
 
 ## Install
 

@@ -32,10 +32,17 @@ struct SessionsView: View {
     @Environment(PowerMonitor.self) private var monitor
     @State private var confirmingDelete = false
 
+    static func hasEstimatedSamples(_ samples: [ChargeSample]) -> Bool {
+        samples.contains { $0.dualPathInputWatts != nil || $0.levelRateInputWatts != nil }
+    }
+
     var body: some View {
         PageScaffold("History", glow: .mwBattery, toolbar: AnyView(toolbar), layout: .list) {
             if let session = monitor.currentSession {
                 currentPanel(session)
+                if Self.hasEstimatedSamples(session.samples) {
+                    EstimatedPowerPanel(samples: session.samples, height: 145)
+                }
             }
             if monitor.sessions.isEmpty {
                 Panel("No finished charges yet", systemImage: "clock.arrow.circlepath") {
@@ -195,6 +202,9 @@ struct SessionDetailView: View {
             PanelScroll {
                 energyPanel
                 powerPanel
+                if SessionsView.hasEstimatedSamples(session.samples) {
+                    EstimatedPowerPanel(samples: session.samples, height: 155)
+                }
                 climatePanel
                 cablePanel
                 detailsPanel
@@ -377,6 +387,24 @@ struct SessionDetailView: View {
                 DetailRow(label: "Throttled", value: Formatting.duration(session.throttledSeconds))
                 DetailRow(label: "Samples", value: "\(session.samples.count)")
                 DetailRow(label: "Transport", value: DetailRow.transportName(wireless: session.isWireless))
+            }
+        }
+    }
+}
+
+private struct EstimatedPowerPanel: View {
+    let samples: [ChargeSample]
+    var height: CGFloat = 155
+
+    var body: some View {
+        Panel("Power estimation", systemImage: "wand.and.stars") {
+            VStack(alignment: .leading, spacing: 8) {
+                EstimatedPowerChart(samples: samples, height: height)
+                FlowRow(spacing: 12) {
+                    LegendDot(color: .mwMuted, text: "Raw sensors", dashed: true)
+                    LegendDot(color: .mwAccent, text: "Dual-path + SoC")
+                    LegendDot(color: .mwBattery, text: "%-rate est.")
+                }
             }
         }
     }

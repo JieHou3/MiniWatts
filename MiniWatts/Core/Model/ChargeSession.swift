@@ -9,6 +9,8 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
     let inputWatts: Double?
     let batteryWatts: Double?
     let inputVoltage: Double?
+    let dualPathInputWatts: Double?
+    let levelRateInputWatts: Double?
     let percent: Int
     let batteryTemperature: Double?
     let hottestTemperature: Double?
@@ -21,6 +23,8 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
          inputWatts: Double?,
          batteryWatts: Double?,
          inputVoltage: Double? = nil,
+         dualPathInputWatts: Double? = nil,
+         levelRateInputWatts: Double? = nil,
          percent: Int,
          batteryTemperature: Double?,
          hottestTemperature: Double?,
@@ -29,6 +33,8 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
         self.inputWatts = inputWatts
         self.batteryWatts = batteryWatts
         self.inputVoltage = inputVoltage
+        self.dualPathInputWatts = dualPathInputWatts
+        self.levelRateInputWatts = levelRateInputWatts
         self.percent = percent
         self.batteryTemperature = batteryTemperature
         self.hottestTemperature = hottestTemperature

@@ -14,6 +14,7 @@ struct DashboardView: View {
             batteryPanel
             forecastPanel
             breakdownPanel
+            if plugged || monitor.powerDisplayMode != .raw { estimationPanel }
             livePanel
             sessionPanel
             if !monitor.sensorsAvailable { sensorNote }
@@ -38,7 +39,7 @@ struct DashboardView: View {
         Panel {
             VStack(spacing: 14) {
                 PowerRing(inputWatts: monitor.headline?.watts,
-                          batteryWatts: plugged && snapshot.inputWatts != nil ? snapshot.batteryWatts : nil,
+                          batteryWatts: plugged && monitor.displayedInputWatts != nil ? monitor.displayedBatteryWatts : nil,
                           fullScale: fullScale,
                           caption: monitor.headline?.caption,
                           tint: glowColor)
@@ -48,6 +49,13 @@ struct DashboardView: View {
                     Pill(text: Text(snapshot.statusText),
                          systemImage: plugged ? "bolt.fill" : "battery.50",
                          tint: plugged ? .mwAccent : .mwMuted)
+                    if monitor.isShowingEstimatedPower {
+                        Pill(text: monitor.powerDisplayMode == .dualPath
+                                 ? Text("Dual-path est.")
+                                 : Text("%-rate est."),
+                             systemImage: "wand.and.stars",
+                             tint: monitor.powerDisplayMode == .dualPath ? .mwAccent : .mwBattery)
+                    }
                     if snapshot.isWirelessInput {
                         Pill(text: Text("MagSafe"), systemImage: "wave.3.right", tint: .mwWireless)
                     }
@@ -217,34 +225,61 @@ struct DashboardView: View {
     // MARK: Breakdown
 
     private var breakdownPanel: some View {
-        Panel("Power path", systemImage: "arrow.triangle.branch",
-              trailing: snapshot.adapterUtilisation.map { Text("\(Int($0 * 100))% of adapter") }) {
+        let shownInput = monitor.displayedInputWatts
+        let shownBattery = monitor.displayedBatteryWatts
+        let shownOverhead: Double? = {
+            guard let input = shownInput, let battery = shownBattery, input > battery else { return nil }
+            return input - battery
+        }()
+        let shownEfficiency: Double? = {
+            guard let input = shownInput, input > 0.5, let battery = shownBattery, battery > 0 else { return nil }
+            return min(battery / input, 1) * 100
+        }()
+        let inputFootnote: Text = {
+            if monitor.isShowingEstimatedPower {
+                if monitor.powerDisplayMode == .dualPath, let est = monitor.dualPathEstimate {
+                    return Text(verbatim: String(format: "2 × Q0 − %.1f W sys", est.systemLoadWatts))
+                }
+                if monitor.powerDisplayMode == .levelRate {
+                    return Text(verbatim: "Δ% / Δt ÷ η")
+                }
+            }
+            return snapshot.isWirelessInput
+                ? Text(verbatim: "coil voltage × current")
+                : Text(verbatim: "Charger VQ0u × IQ0u")
+        }()
+
+        return Panel("Power path", systemImage: "arrow.triangle.branch",
+                     trailing: monitor.displayedAdapterUtilisation.map { Text("\(Int($0 * 100))% of adapter") }) {
             VStack(spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
                     Metric(caption: snapshot.isWirelessInput ? "At charging coil" : "At phone port",
-                           value: snapshot.inputWatts.map(Formatting.watts) ?? "—",
+                           value: shownInput.map(Formatting.watts) ?? "—",
                            unit: "W",
                            tint: .mwAccent,
-                           footnote: snapshot.isWirelessInput
-                               ? Text(verbatim: "coil voltage × current")
-                               : Text(verbatim: "Charger VQ0u × IQ0u"),
+                           footnote: inputFootnote,
                            size: 22)
                     Metric(caption: "Into cell",
-                           value: snapshot.batteryWatts.map { Formatting.watts(max($0, 0)) } ?? "—",
+                           value: shownBattery.map { Formatting.watts(max($0, 0)) } ?? "—",
                            unit: "W", tint: .mwBattery, size: 22)
                 }
                 HStack(alignment: .top, spacing: 10) {
                     Metric(caption: "Load + loss",
-                           value: snapshot.unaccountedPowerWatts.map(Formatting.watts) ?? "—",
-                           unit: "W", tint: .mwLoss, size: 22)
+                           value: shownOverhead.map(Formatting.watts) ?? "—",
+                           unit: "W",
+                           tint: .mwLoss,
+                           footnote: snapshot.pmuSystemLoadWatts.map {
+                               Text(verbatim: String(format: "SoC+LDO %.1f W", $0))
+                           },
+                           size: 22)
                     Metric(caption: "Cell share",
-                           value: snapshot.chargePathEfficiency.map { String(format: "%.0f", $0) } ?? "—",
+                           value: shownEfficiency.map { String(format: "%.0f", $0) } ?? "—",
                            unit: "%",
-                           tint: efficiencyTint,
+                           tint: efficiencyTint(for: shownEfficiency),
                            footnote: Text("cell watts ÷ measured input watts"),
                            size: 22)
                 }
-                if let input = snapshot.inputWatts, input > 0.2, let battery = snapshot.batteryWatts, battery > 0 {
+                if let input = shownInput, input > 0.2, let battery = shownBattery, battery > 0 {
                     PowerFlowBar(input: input, toBattery: battery)
                 }
                 if let partial = snapshot.partialInputWatts, let battery = snapshot.batteryWatts {
@@ -261,9 +296,66 @@ struct DashboardView: View {
         }
     }
 
-    private var efficiencyTint: Color {
-        guard let efficiency = snapshot.chargePathEfficiency else { return .primary }
+    private func efficiencyTint(for efficiency: Double?) -> Color {
+        guard let efficiency else { return .primary }
         return efficiency >= 85 ? .mwBattery : (efficiency >= 70 ? .mwLoss : .mwDanger)
+    }
+
+    // MARK: Estimation
+
+    private var estimationPanel: some View {
+        @Bindable var monitor = monitor
+        let hasChartData = monitor.live.contains {
+            $0.dualPathInputWatts != nil || $0.levelRateInputWatts != nil
+        }
+        let dualFootnote: Text? = {
+            guard let est = monitor.dualPathEstimate else { return Text("inactive") }
+            return Text(verbatim: String(format: "−%.1f W sys", est.systemLoadWatts))
+        }()
+        let levelFootnote: Text? = {
+            if monitor.levelRateExcludedByLimit { return Text("paused at limit") }
+            if let cellW = monitor.levelRateBatteryWatts {
+                return Text(verbatim: String(format: "cell %.1f W", cellW))
+            }
+            return Text("needs 2 steps")
+        }()
+
+        return Panel("Power estimation", systemImage: "wand.and.stars",
+                     trailing: Text(verbatim: "\(monitor.estimationUpdateInterval)s · \(String(format: "%.2f", monitor.effectiveBatteryWattHours)) Wh")) {
+            VStack(alignment: .leading, spacing: 12) {
+                Picker("Power display mode", selection: $monitor.powerDisplayMode) {
+                    Text("Raw").tag(PowerDisplayMode.raw)
+                    Text("Dual-path").tag(PowerDisplayMode.dualPath)
+                    Text("%-rate").tag(PowerDisplayMode.levelRate)
+                }
+                .pickerStyle(.segmented)
+
+                HStack(alignment: .top, spacing: 10) {
+                    Metric(caption: "Raw sensors",
+                           value: snapshot.inputWatts.map(Formatting.watts) ?? "—",
+                           unit: "W", tint: .mwMuted, size: 19)
+                    Metric(caption: "Dual-path",
+                           value: monitor.dualPathEstimate.map { Formatting.watts($0.inputWatts) } ?? "—",
+                           unit: "W", tint: .mwAccent,
+                           footnote: dualFootnote,
+                           size: 19)
+                    Metric(caption: "%-rate est.",
+                           value: monitor.levelRateInputWatts.map(Formatting.watts) ?? "—",
+                           unit: "W", tint: .mwBattery,
+                           footnote: levelFootnote,
+                           size: 19)
+                }
+
+                if hasChartData {
+                    LiveEstimatedPowerChart(samples: monitor.live, height: 120)
+                    FlowRow(spacing: 12) {
+                        LegendDot(color: .mwMuted, text: "Raw sensors", dashed: true)
+                        LegendDot(color: .mwAccent, text: "Dual-path + SoC")
+                        LegendDot(color: .mwBattery, text: "%-rate est.")
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Live

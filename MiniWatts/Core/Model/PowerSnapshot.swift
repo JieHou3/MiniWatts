@@ -158,6 +158,16 @@ nonisolated enum ChargingProtocol: Hashable, Sendable {
     }
 }
 
+/// Estimated total charging power when split-path charging splits current across
+/// two charge ICs (one measured `Q0` path plus an unexposed secondary path) while
+/// subtracting live system load so it isn't double-counted.
+nonisolated struct DualPathPowerEstimate: Hashable, Sendable {
+    let inputWatts: Double
+    let batteryWatts: Double
+    let systemLoadWatts: Double
+    let systemLoadMeasured: Bool
+}
+
 /// Every temperature sensor that sits in one zone of the phone.
 nonisolated struct ZoneTemperatures: Identifiable, Hashable {
     let zone: ThermalZone
@@ -249,6 +259,8 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
     let partialInputWatts: Double?
     /// Power crossing into (+) or out of (−) the battery, in watts.
     let batteryWatts: Double?
+    /// Sum of live PMU SoC and LDO rail power (`IP*s × VP*s` + `IP*l × VP*l`), in watts.
+    let pmuSystemLoadWatts: Double?
 
     private let zoneHottest: [ThermalZone: HIDSensors.Reading]
     /// Set by `PowerMonitor` after a short debounce. Standalone reads (widgets,
@@ -362,6 +374,24 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
             inputWatts = sensedInputWatts
             partialInputWatts = nil
         }
+
+        // Sum valid SoC (`IP*s`) and LDO (`IP*l`) PMU rails while ignoring iOS 27's
+        // out-of-range sentinel readings (~±15,000 A/V).
+        var pmuLoadTotal = 0.0
+        var matchedPmuPairs = 0
+        for reading in readings where reading.kind == .current && reading.key.count == 4 && reading.key.hasPrefix("IP") {
+            guard reading.key.hasSuffix("s") || reading.key.hasSuffix("l") else { continue }
+            guard reading.value >= 0 && reading.value < 10.0 else { continue }
+            let voltageKey = "V" + reading.key.dropFirst()
+            guard let voltageReading = byKey[voltageKey],
+                  voltageReading.kind == .voltage,
+                  voltageReading.value > 0 && voltageReading.value < 10.0 else { continue }
+            pmuLoadTotal += reading.value * voltageReading.value
+            matchedPmuPairs += 1
+        }
+        pmuSystemLoadWatts = (matchedPmuPairs > 0 && pmuLoadTotal.isFinite && pmuLoadTotal > 0)
+            ? pmuLoadTotal
+            : nil
 
         // One pass over the temperature sensors: `SensorCatalog.zone(for:)` lowercases
         // and splits the name, so it is called exactly once per sensor per snapshot.
@@ -580,6 +610,48 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
         guard Self.readsHalfAtHighPower, externalConnected, !adapterIsWireless,
               let profile = negotiatedProfile else { return false }
         return profile.watts > 30
+    }
+
+    /// True when hardware telemetry indicates active dual-path splitting on `iPhone19,x`:
+    /// wired > 30 W profile, substantial live draw on `Q0`, not tapering late, and
+    /// `PMUConfiguration` capped to ~half of the negotiated adapter current.
+    var isPMUSplitPathLikely: Bool {
+        guard mayReadHalfInput, isCharging, !isChargingOnHold,
+              let rawIn = inputWatts, rawIn >= 14.0 else { return false }
+        if (percent ?? 0) >= 80 && rawIn < 18.0 { return false }
+        if let pmu = adapterPMUConfiguration,
+           let contract = adapterCurrentMilliamps, contract > 0,
+           Double(pmu) / Double(contract) <= 0.55 {
+            return true
+        }
+        return false
+    }
+
+    /// Estimates total input and cell power during split-path charging without
+    /// double-counting system load: primary path `Q0` supplies `P_sys` + half of
+    /// cell charge, while the secondary slave path supplies only the other half
+    /// of cell charge, so `P_in ≈ 2 * P_in_Q0 - P_sys`.
+    func dualPathEstimate(forceActive: Bool = false) -> DualPathPowerEstimate? {
+        guard forceActive || isPMUSplitPathLikely,
+              isCharging,
+              let rawIn = inputWatts, rawIn > 0.5,
+              let rawCell = batteryWatts, rawCell > 0 else { return nil }
+        let overhead = max(rawIn - rawCell, 0)
+        let estCell = rawCell * 2
+        if let measured = pmuSystemLoadWatts, measured > 0 {
+            let sys = min(measured, overhead, 12.0)
+            let estIn = max(rawIn * 2 - sys, estCell)
+            return DualPathPowerEstimate(inputWatts: estIn,
+                                         batteryWatts: estCell,
+                                         systemLoadWatts: sys,
+                                         systemLoadMeasured: true)
+        }
+        let inferredSys = min(max(rawIn - rawCell / 0.93, 0), overhead, 12.0)
+        let estIn = max(rawIn * 2 - inferredSys, estCell)
+        return DualPathPowerEstimate(inputWatts: estIn,
+                                     batteryWatts: estCell,
+                                     systemLoadWatts: inferredSys,
+                                     systemLoadMeasured: false)
     }
 
     /// The hottest live sensor in a zone. Nil when the zone is absent, or holds

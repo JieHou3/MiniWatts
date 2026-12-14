@@ -129,6 +129,163 @@ struct LivePowerChart: View {
     }
 }
 
+/// Rolling three-minute comparison of raw port power vs dual-path + SoC load
+/// and battery-level rate estimation.
+struct LiveEstimatedPowerChart: View {
+    let samples: [LiveSample]
+    var height: CGFloat = 130
+
+    private var rawPoints: [RunPoint<Date>] { runPoints(samples, x: \.date, value: \.inputWatts) }
+    private var dualPoints: [RunPoint<Date>] { runPoints(samples, x: \.date, value: \.dualPathInputWatts) }
+    private var levelPoints: [RunPoint<Date>] { runPoints(samples, x: \.date, value: \.levelRateInputWatts) }
+
+    private var ceiling: Double {
+        let peak = (samples.compactMap(\.inputWatts)
+            + samples.compactMap(\.dualPathInputWatts)
+            + samples.compactMap(\.levelRateInputWatts))
+            .filter(\.isFinite).max() ?? 0
+        return max(peak * 1.2, 10)
+    }
+
+    var body: some View {
+        Chart {
+            runLines(rawPoints, axis: "Time",
+                     name: String(localized: "Raw sensors"),
+                     color: .mwMuted,
+                     style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            runLines(dualPoints, axis: "Time",
+                     name: String(localized: "Dual-path + SoC"),
+                     color: .mwAccent,
+                     style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+            runLines(levelPoints, axis: "Time",
+                     name: String(localized: "%-rate est."),
+                     color: .mwBattery,
+                     style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
+        }
+        .chartYScale(domain: 0...ceiling)
+        .chartXAxis(.hidden)
+        .chartYAxis {
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
+                AxisGridLine().foregroundStyle(Color.mwGrid)
+                AxisValueLabel {
+                    if let watts = value.as(Double.self) {
+                        Text(verbatim: "\(Int(watts))W").mwMono(size: 9).foregroundStyle(Color.mwMuted)
+                    }
+                }
+            }
+        }
+        .chartLegend(.hidden)
+        .frame(height: height)
+        .clipped()
+    }
+}
+
+/// Session-long comparison of raw input power, dual-path + SoC estimate, and
+/// battery-level rate estimate with interactive touch scrubbing.
+struct EstimatedPowerChart: View {
+    let samples: [ChargeSample]
+    var height: CGFloat = 155
+    @State private var selectedOffset: TimeInterval?
+
+    private var rawPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, value: \.inputWatts) }
+    private var dualPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, value: \.dualPathInputWatts) }
+    private var levelPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, value: \.levelRateInputWatts) }
+
+    private var ceiling: Double {
+        let peak = (samples.compactMap(\.inputWatts)
+            + samples.compactMap(\.dualPathInputWatts)
+            + samples.compactMap(\.levelRateInputWatts))
+            .filter(\.isFinite).max() ?? 0
+        return max(peak * 1.2, 10)
+    }
+
+    private var selectedSample: ChargeSample? {
+        guard let target = selectedOffset else { return nil }
+        return samples.min { abs($0.offset - target) < abs($1.offset - target) }
+    }
+
+    var body: some View {
+        let selected = selectedSample
+        let powerTop = ceiling
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if let selected {
+                FlowRow(spacing: 10) {
+                    Text(verbatim: Formatting.duration(selected.offset))
+                        .mwMono(size: 11, weight: .semibold)
+                        .foregroundStyle(.primary)
+                    if let raw = selected.inputWatts {
+                        Text(verbatim: "\(Formatting.watts(raw)) W")
+                            .mwMono(size: 11, weight: .semibold)
+                            .foregroundStyle(Color.mwMuted)
+                    }
+                    if let dual = selected.dualPathInputWatts {
+                        Text(verbatim: "\(Formatting.watts(dual)) W")
+                            .mwMono(size: 11, weight: .semibold)
+                            .foregroundStyle(Color.mwAccent)
+                    }
+                    if let level = selected.levelRateInputWatts {
+                        Text(verbatim: "\(Formatting.watts(level)) W")
+                            .mwMono(size: 11, weight: .semibold)
+                            .foregroundStyle(Color.mwBattery)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.mwMuted.opacity(0.10))
+                )
+            }
+
+            Chart {
+                runLines(rawPoints, axis: "Elapsed",
+                         name: "Raw sensors",
+                         color: .mwMuted,
+                         style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                runLines(dualPoints, axis: "Elapsed",
+                         name: "Dual-path + SoC",
+                         color: .mwAccent,
+                         style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                runLines(levelPoints, axis: "Elapsed",
+                         name: "%-rate est.",
+                         color: .mwBattery,
+                         style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
+                if let selected {
+                    RuleMark(x: .value("Elapsed", selected.offset))
+                        .foregroundStyle(Color.mwMuted.opacity(0.65))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                }
+            }
+            .chartYScale(domain: 0...powerTop)
+            .chartXSelection(value: $selectedOffset)
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                    AxisGridLine().foregroundStyle(Color.mwGrid)
+                    AxisValueLabel {
+                        if let seconds = value.as(Double.self) {
+                            Text(Formatting.duration(seconds)).mwMono(size: 9).foregroundStyle(Color.mwMuted)
+                        }
+                    }
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine().foregroundStyle(Color.mwGrid)
+                    AxisValueLabel {
+                        if let watts = value.as(Double.self) {
+                            Text(verbatim: "\(Int(watts))W").mwMono(size: 9).foregroundStyle(Color.mwMuted)
+                        }
+                    }
+                }
+            }
+            .chartLegend(.hidden)
+            .frame(height: height)
+            .clipped()
+        }
+    }
+}
+
 /// Power, input voltage, and battery level over a session, plotted against elapsed
 /// time so AVS voltage shifts and charge-rate drops line up at every second.
 struct SessionPowerChart: View {

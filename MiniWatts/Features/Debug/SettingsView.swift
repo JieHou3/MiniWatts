@@ -22,7 +22,12 @@ struct SettingsView: View {
                                       showTemperatures: $floatingMeter.showTemperatures,
                                       layout: $floatingMeter.layout,
                                       temperatureSelection: $floatingMeter.temperatureSelection)
-                        capacityPanel(capacity: $monitor.configuredBatteryWattHours)
+                        estimationPanel(mode: $monitor.powerDisplayMode,
+                                        cadence: $monitor.estimationUpdateInterval)
+                        capacityPanel(capacity: $monitor.configuredBatteryWattHours,
+                                      health: $monitor.batteryHealthPercent,
+                                      limit: $monitor.chargeLimitPercent,
+                                      mapsTo100: $monitor.chargeLimitMapsTo100)
                         historyChartPanel(showVoltage: $monitor.showVoltageCurve,
                                           showBatteryLevel: $monitor.showBatteryLevelCurve)
                         devicePanel
@@ -247,11 +252,108 @@ struct SettingsView: View {
         }
     }
 
-    private func capacityPanel(capacity: Binding<Double>) -> some View {
-        Panel("Battery energy", systemImage: "battery.100.bolt") {
+    private func estimationPanel(mode: Binding<PowerDisplayMode>,
+                                 cadence: Binding<Int>) -> some View {
+        Panel("Power estimation", systemImage: "wand.and.stars") {
             VStack(alignment: .leading, spacing: 12) {
+                Text("Power display mode")
+                    .font(.system(size: 14, weight: .medium))
+                Picker("Power display mode", selection: mode) {
+                    Text("Raw").tag(PowerDisplayMode.raw)
+                    Text("Dual-path").tag(PowerDisplayMode.dualPath)
+                    Text("%-rate").tag(PowerDisplayMode.levelRate)
+                }
+                .pickerStyle(.segmented)
+
+                Text("Rate update cadence")
+                    .font(.system(size: 14, weight: .medium))
+                Picker("Rate update cadence", selection: cadence) {
+                    Text("1 s").tag(1)
+                    Text("3 s").tag(3)
+                    Text("5 s").tag(5)
+                }
+                .pickerStyle(.segmented)
+
+                Text("Dual-path subtracts live PMU SoC and LDO system load (2 × Q0 − P_sys) when iPhone 18 Pro splits high-power charging. %-rate converts battery growth rate and Q0 efficiency into input watts, updating at the chosen cadence. Note: iOS 17–27 exposes battery level to sandboxed apps in 5% steps rather than 0.1%, so %-rate refines at each reported step and decays smoothly between steps.")
+                    .font(.caption)
+                    .foregroundStyle(Color.mwMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func capacityPanel(capacity: Binding<Double>,
+                               health: Binding<Double>,
+                               limit: Binding<Int>,
+                               mapsTo100: Binding<Bool>) -> some View {
+        let selectedPreset = Binding<String>(
+            get: {
+                BatteryPreset.catalog.first { abs(capacity.wrappedValue - $0.wattHours) < 0.005 }?.id ?? "custom"
+            },
+            set: { newId in
+                if let preset = BatteryPreset.catalog.first(where: { $0.id == newId }) {
+                    capacity.wrappedValue = preset.wattHours
+                }
+            }
+        )
+
+        return Panel("Battery & charge limit", systemImage: "battery.100.bolt") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Device preset")
+                        .font(.subheadline)
+                    Spacer()
+                    Picker("Device preset", selection: selectedPreset) {
+                        Text("Custom").tag("custom")
+                        ForEach(BatteryPreset.catalog) { preset in
+                            Text(verbatim: "\(preset.name) · \(String(format: "%.2f Wh", preset.wattHours))")
+                                .tag(preset.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+
                 BatteryEnergyField(wattHours: capacity)
-                Text("Used for the %-rate estimate, which is the sole way to see discharge power — no discharge-current sensor is exposed to a sandboxed app — and for checking the charging sensors against how fast the battery level rises. Look up your model's rating and enter it here.")
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Battery health / actual capacity")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.mwMuted)
+                    BatteryHealthField(percent: health)
+                }
+
+                HStack {
+                    Text("Charge limit")
+                        .font(.subheadline)
+                    Spacer()
+                    Picker("Charge limit", selection: limit) {
+                        Text("Off (100%)").tag(100)
+                        Text(verbatim: "95%").tag(95)
+                        Text(verbatim: "90%").tag(90)
+                        Text(verbatim: "85%").tag(85)
+                        Text(verbatim: "80%").tag(80)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+
+                if limit.wrappedValue < 100 {
+                    Toggle(isOn: mapsTo100) {
+                        Text("UI maps limit to 100%")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .tint(.mwAccent)
+                    Text("Enable if iOS shows 100% when reaching your charge limit (for example 95%). This scales usable energy and excludes the final adaptive plateau from %-rate math.")
+                        .font(.caption)
+                        .foregroundStyle(Color.mwMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                DetailRow(label: "Effective capacity",
+                          value: String(format: "%.2f Wh", monitor.effectiveBatteryWattHours))
+
+                Text("Used for %-rate estimation and sensor verification. Adjust battery health % (e.g. 100.66% on a new battery) or pick your device preset above.")
                     .font(.caption)
                     .foregroundStyle(Color.mwMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -491,6 +593,76 @@ private struct BatteryEnergyField: View {
 
     /// The decimal pad types the locale's separator, which the format style reads.
     /// A point is accepted as well, for text pasted from a spec page in English.
+    static func parse(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        if let value = try? Double(trimmed, format: .number), value.isFinite, value > 0 { return value }
+        if let value = Double(trimmed), value.isFinite, value > 0 { return value }
+        return nil
+    }
+}
+
+private struct BatteryHealthField: View {
+    @Binding var percent: Double
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    static let range: ClosedRange<Double> = 50...120
+
+    var body: some View {
+        HStack {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                TextField(Self.formatted(percent), text: $text)
+                    .keyboardType(.decimalPad)
+                    .focused($isFocused)
+                    .mwReadout(size: 22)
+                    .foregroundStyle(Color.mwBattery)
+                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.mwBattery.opacity(isFocused ? 0.14 : 0.07))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.mwBattery.opacity(isFocused ? 0.6 : 0.2), lineWidth: 1)
+                    )
+                    .toolbar {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button("Done") { isFocused = false }
+                                .tint(.mwAccent)
+                        }
+                    }
+                Text(verbatim: "%")
+                    .font(.system(size: 16, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color.mwMuted)
+            }
+            Spacer()
+            Stepper("", value: $percent, in: Self.range, step: 0.5)
+                .labelsHidden()
+        }
+        .onAppear { text = Self.formatted(percent) }
+        .onChange(of: percent) { _, value in
+            if !isFocused { text = Self.formatted(value) }
+        }
+        .onChange(of: isFocused) { _, focused in
+            if !focused { commit() }
+        }
+    }
+
+    private func commit() {
+        if let value = Self.parse(text) {
+            percent = (min(max(value, Self.range.lowerBound), Self.range.upperBound) * 100).rounded() / 100
+        }
+        text = Self.formatted(percent)
+    }
+
+    static func formatted(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(2)).grouping(.never))
+    }
+
     static func parse(_ text: String) -> Double? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }

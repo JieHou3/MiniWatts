@@ -26,13 +26,15 @@ struct AdapterView: View {
     // MARK: Headline
 
     private var headlinePanel: some View {
-        Panel("Draw vs rating", systemImage: "gauge.with.dots.needle.67percent",
-              trailing: snapshot.adapterSource.map { Text(verbatim: $0) }) {
+        let shownInput = monitor.displayedInputWatts
+        let shownUtilisation = monitor.displayedAdapterUtilisation
+        return Panel("Draw vs rating", systemImage: "gauge.with.dots.needle.67percent",
+                     trailing: snapshot.adapterSource.map { Text(verbatim: $0) }) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(snapshot.inputWatts.map(Formatting.watts) ?? "—")
-                        .mwReadout(size: snapshot.inputWatts == nil ? 30 : 44)
-                        .foregroundStyle(snapshot.inputWatts == nil ? Color.mwMuted.opacity(0.55) : Color.mwAccent)
+                    Text(shownInput.map(Formatting.watts) ?? "—")
+                        .mwReadout(size: shownInput == nil ? 30 : 44)
+                        .foregroundStyle(shownInput == nil ? Color.mwMuted.opacity(0.55) : Color.mwAccent)
                     Text(verbatim: "W")
                         .font(.system(size: 18, weight: .medium, design: .rounded))
                         .foregroundStyle(Color.mwMuted)
@@ -47,14 +49,25 @@ struct AdapterView: View {
                         .foregroundStyle(Color.mwMuted)
                 }
 
-                if snapshot.inputWatts != nil, !snapshot.isWirelessInput {
+                if monitor.isShowingEstimatedPower {
+                    Group {
+                        if monitor.powerDisplayMode == .dualPath {
+                            Text("Showing the Dual-path + SoC estimate (2 × Q0 − system load). Live rails below remain raw hardware readings.")
+                        } else {
+                            Text("Showing the %-rate input estimate (Δ% / Δt ÷ Q0 efficiency). Live rails below remain raw hardware readings.")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Color.mwAccent)
+                    .fixedSize(horizontal: false, vertical: true)
+                } else if snapshot.inputWatts != nil, !snapshot.isWirelessInput {
                     Text("Measured at the phone's USB-C rail (VQ0u × IQ0u). The adapter value is a negotiated ceiling, not a wall-meter reading.")
                         .font(.caption)
                         .foregroundStyle(Color.mwMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                if let utilisation = snapshot.adapterUtilisation {
+                if let utilisation = shownUtilisation {
                     BarRow(title: Text("Adapter utilisation"),
                            detail: "\(Int(utilisation * 100))%",
                            fraction: utilisation,

@@ -4,6 +4,26 @@
     "" : {
       "shouldTranslate" : false
     },
+    "%-rate" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电量速率"
+          }
+        }
+      }
+    },
+    "%-rate est." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电量速率估算"
+          }
+        }
+      }
+    },
     "%@ above the best this charger has recorded. Same charger, so that difference is the cable and the plugs — not the adapter." : {
       "localizations" : {
         "zh-Hans" : {
@@ -34,12 +54,52 @@
         }
       }
     },
+    "1 s" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 秒"
+          }
+        }
+      }
+    },
+    "3 s" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3 秒"
+          }
+        }
+      }
+    },
+    "5 s" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5 秒"
+          }
+        }
+      }
+    },
     "around %@" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "约 %@"
+          }
+        }
+      }
+    },
+    "at phone port (dual-path est.)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手机端口（双路+功耗估算）"
           }
         }
       }
@@ -70,6 +130,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“自动”跟随你的地区，以及“设置” App 中“通用 › 语言与地区”下的“温度”选项，本机当前为 %@。此设置对 App、悬浮读数、实时活动和小组件都生效。原始数据始终显示传感器自身的 °C。"
+          }
+        }
+      }
+    },
+    "Battery & charge limit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电池容量与充电限制"
+          }
+        }
+      }
+    },
+    "Battery health / actual capacity" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电池健康度 / 实际容量比例"
           }
         }
       }
@@ -124,12 +204,112 @@
         }
       }
     },
+    "Charge limit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "充电限制"
+          }
+        }
+      }
+    },
+    "Custom" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义"
+          }
+        }
+      }
+    },
+    "Device preset" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "机型预设"
+          }
+        }
+      }
+    },
+    "Dual-path" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双路+功耗"
+          }
+        }
+      }
+    },
+    "Dual-path + SoC" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双路+系统功耗"
+          }
+        }
+      }
+    },
+    "Dual-path est." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双路+功耗估算"
+          }
+        }
+      }
+    },
+    "Dual-path subtracts live PMU SoC and LDO system load (2 × Q0 − P_sys) when iPhone 18 Pro splits high-power charging. %-rate converts battery growth rate and Q0 efficiency into input watts, updating at the chosen cadence. Note: iOS 17–27 exposes battery level to sandboxed apps in 5% steps rather than 0.1%, so %-rate refines at each reported step and decays smoothly between steps." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当 iPhone 18 Pro 在高功率下启用双路分流充电时，双路模式会扣除实时 PMU SoC 与 LDO 系统负载（2 × Q0 − P_sys）。电量速率模式则根据电池净增速率与 Q0 转换效率反推充电器输入功率，并按所选周期刷新。提示：iOS 17–27 沙盒仅以 5% 为步长更新系统电量（无法获取 0.1%），因此该估算会在每次电量变化时校准，并在等待下次变化期间平滑衰减。"
+          }
+        }
+      }
+    },
+    "Effective capacity" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有效可用容量"
+          }
+        }
+      }
+    },
     "Either way this is the whole path — the charger's own regulation, the cable and both plugs — not the cable alone, so it reads best as a comparison between cables on the same charger." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "两种算法给出的都是整条通路——充电器自身的稳压、线缆和两端插头——而不是线缆本身，所以它最适合用来在同一个充电器上横向比较不同的线。"
+          }
+        }
+      }
+    },
+    "Enable if iOS shows 100% when reaching your charge limit (for example 95%). This scales usable energy and excludes the final adaptive plateau from %-rate math." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若系统达到充电上限（例如 95%）时界面显示 100%，请开启此项：将按上限比例折算可用总能量，并在速率估算中排除末段自适应平台期。"
+          }
+        }
+      }
+    },
+    "estimated input (%-rate)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电量速率估算输入"
           }
         }
       }
@@ -224,6 +404,16 @@
         }
       }
     },
+    "inactive" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未激活"
+          }
+        }
+      }
+    },
     "Lost in the path" : {
       "localizations" : {
         "zh-Hans" : {
@@ -254,12 +444,32 @@
         }
       }
     },
+    "needs 2 steps" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需等待 2 次电量跳变"
+          }
+        }
+      }
+    },
     "of the current on offer" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "占可用电流"
+          }
+        }
+      }
+    },
+    "Off (100%)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭 (100%)"
           }
         }
       }
@@ -294,12 +504,72 @@
         }
       }
     },
+    "paused at limit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已到充电上限暂停"
+          }
+        }
+      }
+    },
+    "Power display mode" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "功率显示模式"
+          }
+        }
+      }
+    },
+    "Power estimation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "功率估算"
+          }
+        }
+      }
+    },
+    "Rate update cadence" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "速率刷新周期"
+          }
+        }
+      }
+    },
     "Rated for this model: %@ Wh (%@)" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "本机型额定：%1$@ Wh（%2$@）"
+          }
+        }
+      }
+    },
+    "Raw" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原始传感"
+          }
+        }
+      }
+    },
+    "Raw sensors" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原始传感器"
           }
         }
       }
@@ -340,6 +610,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "传感器的名称和换算方式因机型而异，iPad 与 iPhone 的差别尤其大。这个版本是在 iPhone Air 上验证的，对 iPad 的了解只来自一台 iPad Pro 的传感器列表。不可能的读数仍保留在原始数据里，但不参与推算出的温度；只是错、却还说得过去的读数拦不住——如果这里有哪个数字在你的 iPad 上看着不对，很可能就是不对。"
+          }
+        }
+      }
+    },
+    "Showing the %-rate input estimate (Δ% / Δt ÷ Q0 efficiency). Live rails below remain raw hardware readings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前显示电量速率反推输入估算（Δ% / Δt ÷ Q0 效率）。下方实时供电轨仍为原始硬件读数。"
+          }
+        }
+      }
+    },
+    "Showing the Dual-path + SoC estimate (2 × Q0 − system load). Live rails below remain raw hardware readings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前显示双路+系统功耗估算（2 × Q0 − 系统负载）。下方实时供电轨仍为原始硬件读数。"
           }
         }
       }
@@ -444,6 +734,16 @@
         }
       }
     },
+    "UI maps limit to 100%" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "充满上限时界面映射为 100%"
+          }
+        }
+      }
+    },
     "Unit" : {
       "localizations" : {
         "zh-Hans" : {
@@ -470,6 +770,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用"
+          }
+        }
+      }
+    },
+    "Used for %-rate estimation and sensor verification. Adjust battery health % (e.g. 100.66% on a new battery) or pick your device preset above." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用于电量速率估算与传感器核对。上方可直接选择机型预设，并微调电池健康度（如新机 100.66%）。"
           }
         }
       }

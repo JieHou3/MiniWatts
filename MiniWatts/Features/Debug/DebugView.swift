@@ -340,6 +340,24 @@ struct DebugView: View {
             let contractText = monitor.snapshot.adapterCurrentMilliamps.map(String.init) ?? "—"
             powerLines.append("PMUConfiguration = \(pmu) mA (contract Current = \(contractText) mA)")
         }
+        if let sysLoad = monitor.snapshot.pmuSystemLoadWatts {
+            powerLines.append(String(format: "PMU system load (SoC+LDO) = %.2f W", sysLoad))
+        }
+        powerLines.append(String(format: "effective battery = %.2f Wh (base %.2f Wh × %.2f%% health, limit %d%% mapped=%@)",
+                                 monitor.effectiveBatteryWattHours,
+                                 monitor.batteryWattHours,
+                                 monitor.batteryHealthPercent,
+                                 monitor.chargeLimitPercent,
+                                 monitor.chargeLimitMapsTo100 ? "true" : "false"))
+        let dualText = monitor.dualPathEstimate.map {
+            String(format: "%.2f W (cell %.2f W, sys %.2f W)", $0.inputWatts, $0.batteryWatts, $0.systemLoadWatts)
+        } ?? "inactive"
+        let levelText: String = {
+            if monitor.levelRateExcludedByLimit { return "paused at charge limit" }
+            guard let inW = monitor.levelRateInputWatts, let cellW = monitor.levelRateBatteryWatts else { return "unavailable" }
+            return String(format: "%.2f W (cell %.2f W)", inW, cellW)
+        }()
+        powerLines.append("display mode = \(monitor.powerDisplayMode.rawValue), dual-path est = \(dualText), level-rate est = \(levelText)")
         if let check = monitor.levelRateCheck {
             powerLines.append(String(format: "level check: +%d%% in %.0f s = %.2f W at %.2f Wh, cell sensors %.2f W, ratio %.2f — %@",
                                      check.percentRise, check.span, check.levelWatts, check.packWattHours,

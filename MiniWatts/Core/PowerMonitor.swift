@@ -1,11 +1,50 @@
 import Foundation
 import Observation
 
+/// How charging power is presented across the main gauges.
+///
+/// Raw sensor values (`PowerSnapshot.inputWatts` / `batteryWatts`) remain
+/// uncompensated for Raw data and diagnostics regardless of display mode.
+nonisolated enum PowerDisplayMode: String, CaseIterable, Hashable, Sendable {
+    case raw
+    case dualPath
+    case levelRate
+}
+
+/// Verified rated battery pack energy for common Apple devices.
+nonisolated struct BatteryPreset: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let wattHours: Double
+
+    static let catalog: [BatteryPreset] = [
+        BatteryPreset(id: "iphone18pm_esim", name: "iPhone 18 Pro Max (eSIM)", wattHours: 21.75),
+        BatteryPreset(id: "iphone18pm_sim", name: "iPhone 18 Pro Max (SIM)", wattHours: 21.06),
+        BatteryPreset(id: "iphone18p_esim", name: "iPhone 18 Pro (eSIM)", wattHours: 16.76),
+        BatteryPreset(id: "iphone18p_sim", name: "iPhone 18 Pro (SIM)", wattHours: 15.86),
+        BatteryPreset(id: "iphone17pm_esim", name: "iPhone 17 Pro Max (eSIM)", wattHours: 19.77),
+        BatteryPreset(id: "iphone17pm_sim", name: "iPhone 17 Pro Max (SIM)", wattHours: 18.75),
+        BatteryPreset(id: "iphone17p_esim", name: "iPhone 17 Pro (eSIM)", wattHours: 16.56),
+        BatteryPreset(id: "iphone17p_sim", name: "iPhone 17 Pro (SIM)", wattHours: 15.53),
+        BatteryPreset(id: "iphone17", name: "iPhone 17", wattHours: 14.35),
+        BatteryPreset(id: "iphone_air", name: "iPhone Air", wattHours: 12.26),
+        BatteryPreset(id: "iphone16pm", name: "iPhone 16 Pro Max", wattHours: 18.17),
+        BatteryPreset(id: "iphone16p", name: "iPhone 16 Pro", wattHours: 13.94),
+        BatteryPreset(id: "iphone15pm", name: "iPhone 15 Pro Max", wattHours: 17.11),
+        BatteryPreset(id: "ipad_pro_13", name: "iPad Pro 13\" (M4 / M5)", wattHours: 38.99),
+        BatteryPreset(id: "ipad_pro_11", name: "iPad Pro 11\" (M4 / M5)", wattHours: 31.29),
+        BatteryPreset(id: "ipad_air_13", name: "iPad Air 13\"", wattHours: 36.59),
+        BatteryPreset(id: "ipad_air_11", name: "iPad Air 11\"", wattHours: 28.93),
+    ]
+}
+
 /// One point in the rolling live chart.
 nonisolated struct LiveSample: Identifiable, Hashable {
     let date: Date
     let inputWatts: Double?
     let batteryWatts: Double?
+    let dualPathInputWatts: Double?
+    let levelRateInputWatts: Double?
     let hottestTemperature: Double?
     var id: Date { date }
 }
@@ -25,6 +64,15 @@ final class PowerMonitor {
     /// Watts estimated from how fast the percentage moves. The only way to see
     /// discharge power: no discharge-current sensor is exposed to a sandboxed app.
     private(set) var rateEstimateWatts: Double?
+    /// Dual-path + live SoC load estimate when split-path charging is active.
+    private(set) var dualPathEstimate: DualPathPowerEstimate?
+    /// Battery-level rate charge power into the cell (W) and inferred input (W).
+    private(set) var levelRateBatteryWatts: Double?
+    private(set) var levelRateInputWatts: Double?
+    /// True when the current charge level is in or past the configured charge-limit plateau.
+    private(set) var levelRateExcludedByLimit = false
+    /// Exponentially smoothed Q0 cell/input efficiency ratio (`0.75...0.96`).
+    private(set) var smoothedChargeEfficiency: Double?
     /// Time to 80 % and to full, from the same level changes, while charging. See
     /// `ChargeForecast`.
     private(set) var chargeForecast: ChargeForecast?
@@ -95,6 +143,31 @@ final class PowerMonitor {
         didSet { UserDefaults.standard.set(showBatteryLevelCurve, forKey: Self.showBatteryLevelCurveKey) }
     }
 
+    /// Active power display mode on the main gauges (`raw`, `dualPath`, `levelRate`).
+    var powerDisplayMode: PowerDisplayMode {
+        didSet { UserDefaults.standard.set(powerDisplayMode.rawValue, forKey: Self.powerDisplayModeKey) }
+    }
+
+    /// Actual battery health / capacity ratio (e.g. `100.66%` on a fresh battery).
+    var batteryHealthPercent: Double {
+        didSet { UserDefaults.standard.set(batteryHealthPercent, forKey: Self.batteryHealthPercentKey) }
+    }
+
+    /// User-configured charge limit percentage (`100` = disabled, `80`/`85`/`90`/`95`).
+    var chargeLimitPercent: Int {
+        didSet { UserDefaults.standard.set(chargeLimitPercent, forKey: Self.chargeLimitPercentKey) }
+    }
+
+    /// True when iOS / adaptive charging displays `100%` upon hitting a `< 100%` limit.
+    var chargeLimitMapsTo100: Bool {
+        didSet { UserDefaults.standard.set(chargeLimitMapsTo100, forKey: Self.chargeLimitMapsTo100Key) }
+    }
+
+    /// Cadence (in seconds: `1`, `3`, or `5`) for refreshing the rolling %-rate estimate.
+    var estimationUpdateInterval: Int {
+        didSet { UserDefaults.standard.set(estimationUpdateInterval, forKey: Self.estimationUpdateIntervalKey) }
+    }
+
     let thermal = ThermalMonitor()
 
     /// Called at the end of every tick. `RootView` installs it and fans the reading
@@ -118,6 +191,16 @@ final class PowerMonitor {
 
     var configuredBatteryWattHours: Double {
         didSet { UserDefaults.standard.set(configuredBatteryWattHours, forKey: Self.wattHoursKey) }
+    }
+
+    /// Effective usable battery energy after applying health % and any remapped charge limit.
+    var effectiveBatteryWattHours: Double {
+        let clampedHealth = min(max(batteryHealthPercent, 50.0), 120.0)
+        let base = batteryWattHours * (clampedHealth / 100.0)
+        let limitScale = (chargeLimitPercent < 100 && chargeLimitMapsTo100)
+            ? Double(chargeLimitPercent) / 100.0
+            : 1.0
+        return base * limitScale
     }
 
     var sensorsAvailable: Bool { sensorServiceCount > 0 }
@@ -167,6 +250,11 @@ final class PowerMonitor {
     private static let liveActivityMetricKey = "liveActivityMetric"
     private static let showVoltageCurveKey = "showVoltageCurve"
     private static let showBatteryLevelCurveKey = "showBatteryLevelCurve"
+    private static let powerDisplayModeKey = "powerDisplayMode"
+    private static let batteryHealthPercentKey = "batteryHealthPercent"
+    private static let chargeLimitPercentKey = "chargeLimitPercent"
+    private static let chargeLimitMapsTo100Key = "chargeLimitMapsTo100"
+    private static let estimationUpdateIntervalKey = "estimationUpdateInterval"
     private static let liveWindow = 180
     private static let holdDebounceInterval: TimeInterval = 30
     private static let maximumRateObservationGap: TimeInterval = 120
@@ -230,6 +318,15 @@ final class PowerMonitor {
             .flatMap(TemperatureUnitSetting.init(rawValue:)) ?? .automatic
         showVoltageCurve = defaults.object(forKey: Self.showVoltageCurveKey) as? Bool ?? true
         showBatteryLevelCurve = defaults.object(forKey: Self.showBatteryLevelCurveKey) as? Bool ?? true
+        powerDisplayMode = defaults.string(forKey: Self.powerDisplayModeKey)
+            .flatMap(PowerDisplayMode.init(rawValue:)) ?? .raw
+        let storedHealth = defaults.double(forKey: Self.batteryHealthPercentKey)
+        batteryHealthPercent = (50.0...120.0).contains(storedHealth) ? storedHealth : 100.0
+        let storedLimit = defaults.object(forKey: Self.chargeLimitPercentKey) as? Int ?? 100
+        chargeLimitPercent = [80, 85, 90, 95, 100].contains(storedLimit) ? storedLimit : 100
+        chargeLimitMapsTo100 = defaults.object(forKey: Self.chargeLimitMapsTo100Key) as? Bool ?? false
+        let storedCadence = defaults.object(forKey: Self.estimationUpdateIntervalKey) as? Int ?? 1
+        estimationUpdateInterval = [1, 3, 5].contains(storedCadence) ? storedCadence : 1
         sensorServiceCount = probeService.initialServiceCount
         collectDiagnostics()
         Task { await loadStoredSessions() }
@@ -316,8 +413,9 @@ final class PowerMonitor {
             devices = batteryCenter.read()
         }
 
+        let percentChanged = updateRateEstimate(current)
+        updatePowerEstimates(current, percentJustChanged: percentChanged)
         appendLive(current)
-        updateRateEstimate(current)
         resistance.add(current)
         pathResistance = resistance.estimate
         updateSession(current)
@@ -346,6 +444,8 @@ final class PowerMonitor {
         let sample = LiveSample(date: snapshot.date,
                                 inputWatts: snapshot.inputWatts,
                                 batteryWatts: snapshot.batteryWatts,
+                                dualPathInputWatts: dualPathEstimate?.inputWatts,
+                                levelRateInputWatts: levelRateInputWatts,
                                 hottestTemperature: snapshot.hottestSensor?.value)
         live.append(sample)
         if live.count > Self.liveWindow {
@@ -420,6 +520,8 @@ final class PowerMonitor {
                                                 inputWatts: snapshot.inputWatts,
                                                 batteryWatts: snapshot.batteryWatts,
                                                 inputVoltage: inputVoltage,
+                                                dualPathInputWatts: dualPathEstimate?.inputWatts,
+                                                levelRateInputWatts: levelRateInputWatts,
                                                 percent: snapshot.percent ?? session.endPercent,
                                                 batteryTemperature: snapshot.batteryTemperature,
                                                 hottestTemperature: snapshot.hottestSensor?.value,
@@ -553,16 +655,32 @@ final class PowerMonitor {
 
     // MARK: Rate estimate
 
-    /// Tracks 1 % transitions and converts the slope into watts. Two transitions
-    /// are needed because the first sample lands mid-percent.
-    private func updateRateEstimate(_ snapshot: PowerSnapshot) {
+    /// True when the phone is in the final top-off / adaptive charge-limit zone,
+    /// which would otherwise inject a fake jump or plateau into %-rate math.
+    func isExcludedByChargeLimit(_ snapshot: PowerSnapshot) -> Bool {
+        guard snapshot.isCharging else { return false }
+        if snapshot.isFinishingCharge || snapshot.isChargingOnHold { return true }
+        guard chargeLimitPercent < 100 else { return false }
+        let level = snapshot.percent ?? 0
+        if chargeLimitMapsTo100 {
+            return level >= 95
+        }
+        return level >= chargeLimitPercent
+    }
+
+    /// Tracks level transitions and converts the slope into watts. Two transitions
+    /// are needed because the first sample lands mid-percent. Returns `true` when
+    /// a new transition was recorded on this tick.
+    @discardableResult
+    private func updateRateEstimate(_ snapshot: PowerSnapshot) -> Bool {
         integrateCellEnergy(snapshot)
+        levelRateExcludedByLimit = isExcludedByChargeLimit(snapshot)
         guard let percent = snapshot.percent else {
             rateEstimateWatts = nil
             levelRateCheck = nil
             chargeForecast = nil
             lastRateObservationDate = nil
-            return
+            return false
         }
 
         // What a hole in the observations costs depends on what happened in it, so
@@ -598,20 +716,90 @@ final class PowerMonitor {
             levelRateCheck = nil
             chargeForecast = nil
         }
+
+        if snapshot.isCharging && levelRateExcludedByLimit {
+            return false
+        }
+
+        var percentJustChanged = false
         if percentLog.last?.percent != percent {
             percentLog.append((snapshot.date, percent, cellWattHours, cellSeconds))
             if percentLog.count > 7 { percentLog.removeFirst(percentLog.count - 7) }
+            percentJustChanged = true
         }
         let transitions = percentLog.dropFirst()
-        guard transitions.count >= 2, let first = transitions.first, let last = transitions.last else { return }
+        guard transitions.count >= 2, let first = transitions.first, let last = transitions.last else {
+            return percentJustChanged
+        }
         let hours = last.date.timeIntervalSince(first.date) / 3600
-        guard hours > 0 else { return }
-        let estimate = Double(last.percent - first.percent) / 100 * batteryWattHours / hours
+        guard hours > 0 else { return percentJustChanged }
+        let estimate = Double(last.percent - first.percent) / 100 * effectiveBatteryWattHours / hours
         rateEstimateWatts = estimate
         chargeForecast = snapshot.isCharging
             ? ChargeForecast(levelChanges: transitions.map { ($0.date, $0.percent) })
             : nil
         updateLevelRateCheck(levelWatts: estimate, from: first, to: last, charging: snapshot.isCharging)
+        return percentJustChanged
+    }
+
+    /// Updates the two power estimators (dual-path + SoC load, and cadence-controlled
+    /// battery-level rate) while keeping `snapshot.inputWatts` untouched.
+    private func updatePowerEstimates(_ snapshot: PowerSnapshot, percentJustChanged: Bool) {
+        if !snapshot.externalConnected {
+            smoothedChargeEfficiency = nil
+        } else if snapshot.isCharging,
+                  let rIn = snapshot.inputWatts, rIn > 2,
+                  let rCell = snapshot.batteryWatts, rCell > 1,
+                  rCell <= rIn {
+            let sampleEff = min(max(rCell / rIn, 0.75), 0.96)
+            smoothedChargeEfficiency = smoothedChargeEfficiency.map { $0 * 0.8 + sampleEff * 0.2 } ?? sampleEff
+        }
+
+        let forceDual = (levelRateCheck?.verdict == .sensorsShort)
+            && snapshot.mayReadHalfInput
+            && (snapshot.inputWatts ?? 0) >= 14.0
+        let suppressDual = (levelRateCheck?.verdict == .agrees)
+        dualPathEstimate = suppressDual ? nil : snapshot.dualPathEstimate(forceActive: forceDual)
+
+        guard snapshot.isCharging, !levelRateExcludedByLimit else {
+            levelRateBatteryWatts = nil
+            levelRateInputWatts = nil
+            return
+        }
+
+        let cadence = max(estimationUpdateInterval, 1)
+        guard tick % cadence == 0 || percentJustChanged || levelRateBatteryWatts == nil else { return }
+
+        let transitions = Array(percentLog.dropFirst())
+        guard transitions.count >= 2,
+              let first = transitions.first,
+              let last = transitions.last,
+              last.percent - first.percent > 0 else {
+            levelRateBatteryWatts = nil
+            levelRateInputWatts = nil
+            return
+        }
+
+        let window = Array(transitions.suffix(3))
+        guard let wFirst = window.first, let wLast = window.last else { return }
+        let wHours = wLast.date.timeIntervalSince(wFirst.date) / 3600
+        let wRise = wLast.percent - wFirst.percent
+        guard wHours > 0, wRise > 0 else { return }
+
+        let anchorCellWatts = Double(wRise) / 100.0 * effectiveBatteryWattHours / wHours
+        let stepPercent = max(wLast.percent - window[window.count - 2].percent, 1)
+        let elapsedSinceLast = snapshot.date.timeIntervalSince(wLast.date)
+        let cellWatts: Double
+        if elapsedSinceLast > 15 {
+            let maxPossibleWatts = Double(stepPercent) / 100.0 * effectiveBatteryWattHours / (elapsedSinceLast / 3600.0)
+            cellWatts = min(anchorCellWatts, maxPossibleWatts)
+        } else {
+            cellWatts = anchorCellWatts
+        }
+
+        let efficiency = smoothedChargeEfficiency ?? 0.88
+        levelRateBatteryWatts = cellWatts
+        levelRateInputWatts = cellWatts / efficiency
     }
 
     /// Adds this tick's cell-sensor watts to the running integral, trapezoid by
@@ -654,12 +842,57 @@ final class PowerMonitor {
         guard cellWatts >= LevelRateCheck.minimumCellWatts, levelWatts > 0 else { return }
         levelRateCheck = LevelRateCheck(levelWatts: levelWatts,
                                         cellWatts: cellWatts,
-                                        packWattHours: batteryWattHours,
+                                        packWattHours: effectiveBatteryWattHours,
                                         percentRise: rise,
                                         span: span)
     }
 
     // MARK: Headline
+
+    /// Input power matching the user's selected `powerDisplayMode`, falling back to
+    /// raw readings when an estimator is inactive or unavailable.
+    var displayedInputWatts: Double? {
+        switch powerDisplayMode {
+        case .raw:
+            return snapshot.inputWatts
+        case .dualPath:
+            return dualPathEstimate?.inputWatts ?? snapshot.inputWatts
+        case .levelRate:
+            return snapshot.isCharging ? (levelRateInputWatts ?? snapshot.inputWatts) : snapshot.inputWatts
+        }
+    }
+
+    /// Cell power matching the user's selected `powerDisplayMode`.
+    var displayedBatteryWatts: Double? {
+        switch powerDisplayMode {
+        case .raw:
+            return snapshot.batteryWatts
+        case .dualPath:
+            return dualPathEstimate?.batteryWatts ?? snapshot.batteryWatts
+        case .levelRate:
+            return snapshot.isCharging ? (levelRateBatteryWatts ?? snapshot.batteryWatts) : snapshot.batteryWatts
+        }
+    }
+
+    /// True when the primary headline readout is displaying a derived estimate rather
+    /// than a raw uncompensated sensor reading.
+    var isShowingEstimatedPower: Bool {
+        guard snapshot.externalConnected else { return false }
+        switch powerDisplayMode {
+        case .raw:
+            return false
+        case .dualPath:
+            return dualPathEstimate != nil
+        case .levelRate:
+            return snapshot.isCharging && levelRateInputWatts != nil
+        }
+    }
+
+    /// Adapter utilisation based on the displayed input power, 0…1.
+    var displayedAdapterUtilisation: Double? {
+        guard let input = displayedInputWatts, let rated = snapshot.adapterRatedWatts, rated > 0 else { return nil }
+        return min(input / rated, 1)
+    }
 
     /// The number on the dial and the caption under it.
     ///
@@ -671,6 +904,12 @@ final class PowerMonitor {
     /// answer, in the layer that can actually give it.
     var headline: (watts: Double, caption: LocalizedStringResource)? {
         if snapshot.externalConnected {
+            if powerDisplayMode == .dualPath, let est = dualPathEstimate {
+                return (est.inputWatts, "at phone port (dual-path est.)")
+            }
+            if powerDisplayMode == .levelRate, snapshot.isCharging, let estIn = levelRateInputWatts {
+                return (estIn, "estimated input (%-rate)")
+            }
             if let watts = snapshot.inputWatts {
                 // Written out rather than as a ternary in the tuple. `LocalizedStringResource`
                 // literals want to be at their own return site so both transport labels
