@@ -2899,6 +2899,16 @@
         }
       }
     },
+    "Copy raw data" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制原始数据"
+          }
+        }
+      }
+    },
     "The input sensors read %@ W while %@ W is reaching the cell, so on this model they see only part of what comes in. That figure is not shown as the input, and nothing is worked out from it." : {
       "localizations" : {
         "zh-Hans" : {
@@ -2925,6 +2935,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未计入推算温度的读数"
+          }
+        }
+      }
+    },
+    "Export .txt" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出 .txt"
           }
         }
       }
@@ -3015,6 +3035,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "协议"
+          }
+        }
+      }
+    },
+    "Re-scan" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新扫描"
           }
         }
       }

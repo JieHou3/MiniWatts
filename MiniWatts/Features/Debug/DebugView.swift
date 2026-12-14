@@ -9,6 +9,7 @@ struct DebugView: View {
     @State private var inventory: [HIDSensors.ServiceInfo] = []
     @State private var accessory: AccessoryProbe.Report?
     @State private var copied = false
+    @State private var exportFile: ExportedTextFile?
     @State private var query = ""
 
     /// Case-insensitive substring match against a row's name and its value. The
@@ -55,15 +56,31 @@ struct DebugView: View {
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    exportRawDump()
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel(Text("Export .txt"))
+                .tint(.mwAccent)
+
                 Button {
                     UIPasteboard.general.string = fullDump()
                     copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = false
+                    }
                 } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 }
+                .accessibilityLabel(Text("Copy raw data"))
                 .tint(.mwAccent)
             }
+        }
+        .sheet(item: $exportFile) { item in
+            ActivitySheet(url: item.url)
         }
     }
 
@@ -128,6 +145,14 @@ struct DebugView: View {
                     .tint(.mwAccent)
                     EmptyNote(text: "Lists every service the HID event system exposes, matched or not, with its usage page and usage. This is how the power and temperature sensors were found in the first place.")
                 } else {
+                    Button {
+                        Task { inventory = await monitor.hidInventory() }
+                    } label: {
+                        Label("Re-scan", systemImage: "arrow.clockwise")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .tint(.mwAccent)
+
                     ForEach(inventory.filter { matches($0.name, $0.key, $0.transport ?? "", String(format: "0x%04x", $0.usagePage)) }) { service in
                         HStack(alignment: .firstTextBaseline) {
                             Text(verbatim: service.key.isEmpty ? service.name : "\(service.name) (\(service.key))")
@@ -380,6 +405,23 @@ struct DebugView: View {
         return lines.joined(separator: "\n")
     }
 
+    private func exportRawDump() {
+        let filename = "MiniWatts-raw-\(Self.exportTimestamp(.now)).txt"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        guard let data = fullDump().data(using: .utf8) else { return }
+        do {
+            try data.write(to: url, options: .atomic)
+            exportFile = ExportedTextFile(url: url)
+        } catch {}
+    }
+
+    private static func exportTimestamp(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter.string(from: date)
+    }
+
     private static func inventorySummary(_ service: HIDSensors.ServiceInfo) -> String {
         var parts = [String(format: "0x%04x / %d", service.usagePage, service.usage)]
         if let transport = service.transport, !transport.isEmpty {
@@ -393,4 +435,19 @@ struct DebugView: View {
         }
         return parts.joined(separator: " · ")
     }
+}
+
+private struct ExportedTextFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct ActivitySheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
