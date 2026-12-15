@@ -137,7 +137,7 @@ struct DashboardView: View {
     private var batteryPanel: some View {
         Panel("Battery", systemImage: "battery.100") {
             VStack(spacing: 12) {
-                if let percent = snapshot.percent {
+                if let percent = monitor.effectivePercent {
                     BarRow(title: Text("Charge level"),
                            detail: "\(percent)%",
                            fraction: Double(percent) / 100,
@@ -177,7 +177,7 @@ struct DashboardView: View {
     @ViewBuilder
     private var forecastPanel: some View {
         if plugged, snapshot.isCharging, !snapshot.isChargingOnHold,
-           let percent = snapshot.percent, percent < 100 {
+           let percent = monitor.effectivePercent, percent < 100 {
             Panel("Charge forecast", systemImage: "clock") {
                 if let forecast = monitor.chargeForecast {
                     VStack(alignment: .leading, spacing: 12) {
@@ -327,6 +327,9 @@ struct DashboardView: View {
                     return Text(verbatim: String(format: "%.2f%% · cell %.1f W", estPct, cellW))
                 }
                 return Text(verbatim: String(format: "cell %.1f W", cellW))
+            }
+            if snapshot.batteryWatts != nil {
+                return Text("calibrating…")
             }
             return Text("needs 1 step")
         }()

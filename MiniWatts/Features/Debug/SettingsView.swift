@@ -274,7 +274,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
 
-                Text("Dual-path subtracts live PMU SoC and LDO system load (2 × Q0 − P_sys) when iPhone 18 Pro splits high-power charging. %-rate integrates live cell energy from Second 1 alongside fractional SOC (%) and automatically calibrates gain k at each 5% system step (with a 1-step early fallback if cell sensors are absent).")
+                Text("Dual-path subtracts live PMU SoC and LDO system load (2 × Q0 − P_sys) when iPhone 18 Pro splits high-power charging. %-rate waits for real battery-level transitions to calibrate gain k against live cell sensors before plotting its calibrated 1 Hz curve (Plan B: no uncalibrated sensor clone is shown).")
                     .font(.caption)
                     .foregroundStyle(Color.mwMuted)
                     .fixedSize(horizontal: false, vertical: true)

@@ -194,6 +194,16 @@
         }
       }
     },
+    "calibrating…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待电量校准"
+          }
+        }
+      }
+    },
     "Charge forecast" : {
       "localizations" : {
         "zh-Hans" : {
@@ -280,6 +290,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当 iPhone 18 Pro 在高功率下启用双路分流充电时，双路模式会扣除实时 PMU SoC 与 LDO 系统负载（2 × Q0 − P_sys）。电量速率模式则改为开局第 1 秒即起算的库仑积分模型，实时追踪精细小数电量（%）并在每次系统 5% 跳变到达时自动校准增益系数 k（无电芯传感器时也只需等待 1 次跳变即可给出兜底估算）。"
+          }
+        }
+      }
+    },
+    "Dual-path subtracts live PMU SoC and LDO system load (2 × Q0 − P_sys) when iPhone 18 Pro splits high-power charging. %-rate waits for real battery-level transitions to calibrate gain k against live cell sensors before plotting its calibrated 1 Hz curve (Plan B: no uncalibrated sensor clone is shown)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当 iPhone 18 Pro 在高功率下启用双路分流充电时，双路模式会扣除实时 PMU SoC 与 LDO 系统负载（2 × Q0 − P_sys）。电量速率模式采用方案 B：在真实电量跳变完成系数 k 校准前不绘制同源假曲线；校准完成后结合实时电芯功率每秒更新小数电量与真实功耗。"
           }
         }
       }
