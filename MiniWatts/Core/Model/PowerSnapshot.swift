@@ -158,6 +158,13 @@ nonisolated enum ChargingProtocol: Hashable, Sendable {
     }
 }
 
+/// Hardware split-path state inferred from `PMUConfiguration / Current`.
+nonisolated enum SplitPathHardwareState: String, Hashable, Sendable {
+    case split
+    case single
+    case unknown
+}
+
 /// Estimated total charging power when split-path charging splits current across
 /// two charge ICs (one measured `Q0` path plus an unexposed secondary path) while
 /// subtracting live system load so it isn't double-counted.
@@ -612,19 +619,32 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
         return profile.watts > 30
     }
 
+    /// Live split-path state from `PMUConfiguration` vs negotiated contract `Current`:
+    /// `<= 0.55` indicates split-path (`1500 / 3000 mA`), `>= 0.75` indicates single-path
+    /// (`3000 / 3000 mA` where `Q0` already measures 100% of port power).
+    var splitPathHardwareState: SplitPathHardwareState {
+        guard mayReadHalfInput,
+              let pmu = adapterPMUConfiguration, pmu > 0,
+              let contract = adapterCurrentMilliamps, contract > 0 else { return .unknown }
+        let ratio = Double(pmu) / Double(contract)
+        if ratio <= 0.55 { return .split }
+        if ratio >= 0.75 { return .single }
+        return .unknown
+    }
+
     /// True when hardware telemetry indicates active dual-path splitting on `iPhone19,x`:
-    /// wired > 30 W profile, substantial live draw on `Q0`, not tapering late, and
-    /// `PMUConfiguration` capped to ~half of the negotiated adapter current.
+    /// `PMUConfiguration` capped to ~half of the negotiated adapter current while `IQ0u`
+    /// sits within a half-current envelope.
     var isPMUSplitPathLikely: Bool {
         guard mayReadHalfInput, isCharging, !isChargingOnHold,
-              let rawIn = inputWatts, rawIn >= 14.0 else { return false }
-        if (percent ?? 0) >= 80 && rawIn < 18.0 { return false }
-        if let pmu = adapterPMUConfiguration,
+              splitPathHardwareState == .split,
+              let rawIn = inputWatts, rawIn > 2.0 else { return false }
+        if let current = usbInputCurrent,
            let contract = adapterCurrentMilliamps, contract > 0,
-           Double(pmu) / Double(contract) <= 0.55 {
-            return true
+           current > Double(contract) / 1000.0 * 0.58 {
+            return false
         }
-        return false
+        return true
     }
 
     /// Estimates total input and cell power during split-path charging without
@@ -632,26 +652,38 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
     /// cell charge, while the secondary slave path supplies only the other half
     /// of cell charge, so `P_in ≈ 2 * P_in_Q0 - P_sys`.
     func dualPathEstimate(forceActive: Bool = false) -> DualPathPowerEstimate? {
+        guard splitPathHardwareState != .single else { return nil }
         guard forceActive || isPMUSplitPathLikely,
               isCharging,
-              let rawIn = inputWatts, rawIn > 0.5,
+              let rawIn = inputWatts, rawIn > 2.0,
               let rawCell = batteryWatts, rawCell > 0 else { return nil }
+        if let current = usbInputCurrent,
+           let contract = adapterCurrentMilliamps, contract > 0,
+           current > Double(contract) / 1000.0 * 0.58 {
+            return nil
+        }
+
         let overhead = max(rawIn - rawCell, 0)
         let estCell = rawCell * 2
-        if let measured = pmuSystemLoadWatts, measured > 0 {
-            let sys = min(measured, overhead, 12.0)
-            let estIn = max(rawIn * 2 - sys, estCell)
-            return DualPathPowerEstimate(inputWatts: estIn,
-                                         batteryWatts: estCell,
-                                         systemLoadWatts: sys,
-                                         systemLoadMeasured: true)
+        let sys: Double
+        let measured: Bool
+        if let pmuSys = pmuSystemLoadWatts, pmuSys > 0 {
+            sys = min(pmuSys, overhead, 12.0)
+            measured = true
+        } else {
+            sys = min(max(rawIn - rawCell / 0.93, 0), overhead, 12.0)
+            measured = false
         }
-        let inferredSys = min(max(rawIn - rawCell / 0.93, 0), overhead, 12.0)
-        let estIn = max(rawIn * 2 - inferredSys, estCell)
+        let estIn = max(rawIn * 2 - sys, estCell)
+        if let ceiling = adapterCeilingWatts ?? adapterRatedWatts,
+           ceiling > 0,
+           estIn > ceiling * 1.05 {
+            return nil
+        }
         return DualPathPowerEstimate(inputWatts: estIn,
                                      batteryWatts: estCell,
-                                     systemLoadWatts: inferredSys,
-                                     systemLoadMeasured: false)
+                                     systemLoadWatts: sys,
+                                     systemLoadMeasured: measured)
     }
 
     /// The hottest live sensor in a zone. Nil when the zone is absent, or holds

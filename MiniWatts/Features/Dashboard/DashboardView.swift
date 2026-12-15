@@ -309,8 +309,13 @@ struct DashboardView: View {
             $0.dualPathInputWatts != nil || $0.levelRateInputWatts != nil
         }
         let dualFootnote: Text? = {
-            guard let est = monitor.dualPathEstimate else { return Text("inactive") }
-            return Text(verbatim: String(format: "−%.1f W sys", est.systemLoadWatts))
+            if let est = monitor.dualPathEstimate {
+                return Text(verbatim: String(format: "−%.1f W sys", est.systemLoadWatts))
+            }
+            if snapshot.splitPathHardwareState == .single {
+                return Text("single-path (full)")
+            }
+            return Text("inactive")
         }()
         let levelFootnote: Text? = {
             if monitor.levelRateExcludedByLimit { return Text("paused at limit") }

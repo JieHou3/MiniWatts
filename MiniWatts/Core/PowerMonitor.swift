@@ -295,6 +295,8 @@ final class PowerMonitor {
     private var lastCellSample: (date: Date, watts: Double)?
     private var lastChargingFlag: Bool?
     private var lastRateObservationDate: Date?
+    private var lastSplitPathHardwareState: SplitPathHardwareState = .unknown
+    private var lastSplitTransitionDate: Date?
     private var stableHoldState: ChargeHoldState?
     private var holdCandidate: ChargeHoldState?
     private var holdCandidateSince: Date?
@@ -675,6 +677,21 @@ final class PowerMonitor {
     private func updateRateEstimate(_ snapshot: PowerSnapshot) -> Bool {
         integrateCellEnergy(snapshot)
         levelRateExcludedByLimit = isExcludedByChargeLimit(snapshot)
+
+        if !snapshot.externalConnected {
+            lastSplitPathHardwareState = .unknown
+            lastSplitTransitionDate = nil
+        } else {
+            let currentState = snapshot.splitPathHardwareState
+            if currentState != .unknown {
+                if lastSplitPathHardwareState != .unknown && currentState != lastSplitPathHardwareState {
+                    lastSplitTransitionDate = snapshot.date
+                    levelRateCheck = nil
+                }
+                lastSplitPathHardwareState = currentState
+            }
+        }
+
         guard let percent = snapshot.percent else {
             rateEstimateWatts = nil
             levelRateCheck = nil
@@ -703,6 +720,7 @@ final class PowerMonitor {
                 // from this level: a log's first entry is never used as a time.
                 // The last estimate stays up; it is at most two minutes old.
                 percentLog.removeAll()
+                levelRateCheck = nil
             }
             // A short hole the level sat still through has lost nothing: the log
             // only holds the moments the level changed.
@@ -755,10 +773,12 @@ final class PowerMonitor {
             smoothedChargeEfficiency = smoothedChargeEfficiency.map { $0 * 0.8 + sampleEff * 0.2 } ?? sampleEff
         }
 
-        let forceDual = (levelRateCheck?.verdict == .sensorsShort)
+        let forceDual = snapshot.splitPathHardwareState == .unknown
+            && (levelRateCheck?.verdict == .sensorsShort)
             && snapshot.mayReadHalfInput
             && (snapshot.inputWatts ?? 0) >= 14.0
-        let suppressDual = (levelRateCheck?.verdict == .agrees)
+        let suppressDual = (snapshot.splitPathHardwareState == .single)
+            || (levelRateCheck?.verdict == .agrees)
         dualPathEstimate = suppressDual ? nil : snapshot.dualPathEstimate(forceActive: forceDual)
 
         guard snapshot.isCharging, !levelRateExcludedByLimit else {
@@ -830,6 +850,9 @@ final class PowerMonitor {
                                       charging: Bool) {
         guard charging else {
             levelRateCheck = nil
+            return
+        }
+        if let transition = lastSplitTransitionDate, first.date < transition {
             return
         }
         let span = last.date.timeIntervalSince(first.date)

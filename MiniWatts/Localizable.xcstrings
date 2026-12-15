@@ -634,6 +634,16 @@
         }
       }
     },
+    "single-path (full)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "单路·无需翻倍"
+          }
+        }
+      }
+    },
     "Taking" : {
       "localizations" : {
         "zh-Hans" : {

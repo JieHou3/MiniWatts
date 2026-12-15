@@ -338,7 +338,7 @@ struct DebugView: View {
         }
         if let pmu = monitor.snapshot.adapterPMUConfiguration {
             let contractText = monitor.snapshot.adapterCurrentMilliamps.map(String.init) ?? "—"
-            powerLines.append("PMUConfiguration = \(pmu) mA (contract Current = \(contractText) mA)")
+            powerLines.append("PMUConfiguration = \(pmu) mA (contract Current = \(contractText) mA, splitState = \(monitor.snapshot.splitPathHardwareState.rawValue))")
         }
         if let sysLoad = monitor.snapshot.pmuSystemLoadWatts {
             powerLines.append(String(format: "PMU system load (SoC+LDO) = %.2f W", sysLoad))

@@ -14,12 +14,14 @@ struct InputShortfallNotes: View {
 
     /// True when either the caution or a short verdict applies.
     static func applies(to snapshot: PowerSnapshot, check: LevelRateCheck?) -> Bool {
-        check?.verdict == .sensorsShort || showsCaution(snapshot, check)
+        guard snapshot.splitPathHardwareState != .single else { return false }
+        return check?.verdict == .sensorsShort || showsCaution(snapshot, check)
     }
 
     /// The caution, unless the level has since shown the reading is whole.
     private static func showsCaution(_ snapshot: PowerSnapshot, _ check: LevelRateCheck?) -> Bool {
-        snapshot.mayReadHalfInput && check?.verdict != .agrees && check?.verdict != .sensorsShort
+        guard snapshot.splitPathHardwareState != .single else { return false }
+        return snapshot.mayReadHalfInput && check?.verdict != .agrees && check?.verdict != .sensorsShort
     }
 
     var body: some View {
