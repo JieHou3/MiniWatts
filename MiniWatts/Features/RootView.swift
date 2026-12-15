@@ -7,7 +7,6 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var liveActivity = ChargeActivityController()
     @State private var widgets = WidgetPublisher()
-    @State private var exactBatteryProbe = ExactBatteryProbe()
 
     var body: some View {
         TabView {
@@ -39,13 +38,8 @@ struct RootView: View {
             // stops updating views once the app is off screen, and off screen is
             // exactly where the floating meter earns its keep. Each consumer
             // throttles itself; this only hands over the reading.
-            monitor.onTick = { [liveActivity, widgets, floatingMeter, exactBatteryProbe] snapshot in
-                let report = exactBatteryProbe.read()
-                let best = report.bestExactPercent(near: snapshot.percent)
-                monitor.updateExactBatteryProbe(uiDeviceLevel: report.uiDeviceLevel ?? -1,
-                                                exactPercent: best?.percent,
-                                                exactSource: best?.source,
-                                                summary: report.summary(powerdPercent: snapshot.percent))
+            monitor.onTick = { [liveActivity, widgets, floatingMeter] snapshot in
+                monitor.updateUIDeviceBatteryLevel(UIDevice.current.batteryLevel)
                 let reading = ChargeReading(snapshot)
                 floatingMeter.render(snapshot: snapshot,
                                      thermalState: monitor.thermal.state,

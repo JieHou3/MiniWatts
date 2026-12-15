@@ -194,3 +194,193 @@ nonisolated final class PathResistanceMeter {
                                       fitQuality: min(max(explained, 0), 1))
     }
 }
+
+/// Live Ohm's Law status from comparing instantaneous apparent path resistance
+/// `(V0 - VQ0u) / IQ0u` against the fitted single-path baseline `R_base`.
+nonisolated struct ImpedanceSplitStatus: Hashable, Sendable {
+    let state: SplitPathHardwareState
+    let baselineVolts: Double?
+    let baselineMilliohms: Double?
+    let apparentMilliohms: Double?
+    let ratio: Double?
+    let baselineSamples: Int
+
+    static let empty = ImpedanceSplitStatus(
+        state: .unknown,
+        baselineVolts: nil,
+        baselineMilliohms: nil,
+        apparentMilliohms: nil,
+        ratio: nil,
+        baselineSamples: 0
+    )
+}
+
+/// Detects split-path charging within ~1–2 seconds using Ohm's Law (`R_app / R_base`),
+/// even when `PMUConfiguration` stays at `3000 mA` (as observed on 15 V PD chargers).
+///
+/// During the initial single-path ramp (`0 → ~2 A`), port voltage drops linearly as
+/// `V = V0 - R_base * I`. Once the secondary charging path opens while `IQ0u` is halved,
+/// `IQ0u` drops sharply even as total cable current keeps pulling `VQ0u` down, doubling
+/// the apparent resistance `(V0 - VQ0u) / IQ0u` to `~2 × R_base`. When split charging
+/// exits later back to single path, `R_app / R_base` immediately collapses back to `~1×`.
+nonisolated final class ImpedanceSplitDetector {
+    private var samples: [(current: Double, voltage: Double)] = []
+    private var lastContractMillivolts: Int?
+    private var baselineOhms: Double?
+    private var baselineV0Offset: Double?
+    private var lastPoint: (current: Double, voltage: Double)?
+    private var activeState: SplitPathHardwareState = .unknown
+    private var consecutiveSplitTicks = 0
+    private var consecutiveSingleTicks = 0
+    private var baselineFrozen = false
+
+    func reset() {
+        samples.removeAll()
+        lastContractMillivolts = nil
+        baselineOhms = nil
+        baselineV0Offset = nil
+        lastPoint = nil
+        activeState = .unknown
+        consecutiveSplitTicks = 0
+        consecutiveSingleTicks = 0
+        baselineFrozen = false
+    }
+
+    func add(_ snapshot: PowerSnapshot) -> ImpedanceSplitStatus {
+        guard snapshot.externalConnected, !snapshot.isWirelessInput, !snapshot.adapterIsWireless,
+              let vq = snapshot.usbInputVoltage, vq > 4.0,
+              let iq = snapshot.usbInputCurrent, iq >= 0,
+              let contractMv = snapshot.adapterVoltageMillivolts, contractMv >= 9_000 else {
+            if !snapshot.externalConnected || snapshot.isWirelessInput || snapshot.adapterIsWireless {
+                reset()
+            }
+            return currentStatus(contractVolts: nil, apparentMilliohms: nil, ratio: nil)
+        }
+
+        let contractV = Double(contractMv) / 1000.0
+        if let prevMv = lastContractMillivolts, abs(contractMv - prevMv) > 150 {
+            if abs(contractMv - prevMv) >= 3_000 {
+                baselineOhms = nil
+                baselineV0Offset = nil
+                activeState = .unknown
+                consecutiveSplitTicks = 0
+                consecutiveSingleTicks = 0
+                baselineFrozen = false
+            }
+            samples.removeAll()
+            lastPoint = nil
+        }
+        lastContractMillivolts = contractMv
+
+        let contractA = snapshot.adapterCurrentMilliamps.map { Double($0) / 1000.0 }
+        let guaranteedSingleByCurrent = (contractA != nil && iq > contractA! * 0.58)
+        let isPMUSplit = (snapshot.splitPathHardwareState == .split)
+
+        // Freeze single-path regression on the telltale split-onset signature:
+        // port current drops sharply while port voltage ALSO falls (total wire current rose).
+        if let prev = lastPoint, !guaranteedSingleByCurrent,
+           (iq - prev.current) <= -0.25,
+           (vq - prev.voltage) <= -0.025 {
+            baselineFrozen = true
+        }
+
+        var apparentMilliohms: Double?
+        var liveRatio: Double?
+
+        if let rBase = baselineOhms, let offset = baselineV0Offset {
+            let v0 = contractV + offset
+            if guaranteedSingleByCurrent {
+                activeState = .single
+                consecutiveSplitTicks = 0
+                consecutiveSingleTicks = 2
+            } else if iq >= 0.35, (v0 - vq) > 0.03 {
+                let rApp = (v0 - vq) / iq
+                let ratio = rApp / rBase
+                apparentMilliohms = rApp * 1000.0
+                liveRatio = ratio
+
+                if ratio >= 1.65 {
+                    activeState = .split
+                    consecutiveSplitTicks = 2
+                    consecutiveSingleTicks = 0
+                } else if ratio >= 1.48 {
+                    consecutiveSplitTicks += 1
+                    consecutiveSingleTicks = 0
+                    if consecutiveSplitTicks >= 2 { activeState = .split }
+                } else if ratio <= 1.32 {
+                    consecutiveSingleTicks += 1
+                    consecutiveSplitTicks = 0
+                    if consecutiveSingleTicks >= 2 { activeState = .single }
+                }
+            }
+        } else if guaranteedSingleByCurrent {
+            activeState = .single
+            consecutiveSplitTicks = 0
+            consecutiveSingleTicks = 2
+        }
+
+        let canFeedBaseline = !isPMUSplit && (
+            guaranteedSingleByCurrent || (!baselineFrozen && (liveRatio == nil || liveRatio! < 1.42))
+        )
+        if canFeedBaseline {
+            let shouldAppend = samples.count < 8
+                || samples.last.map { abs($0.current - iq) >= 0.05 } ?? true
+            if shouldAppend {
+                samples.append((iq, vq))
+                if samples.count > 40 {
+                    samples.removeFirst(samples.count - 40)
+                }
+                if let fitted = fitOLS(contractV: contractV) {
+                    baselineOhms = fitted.rOhms
+                    baselineV0Offset = fitted.v0 - contractV
+                }
+            }
+        }
+
+        lastPoint = (iq, vq)
+        return currentStatus(contractVolts: contractV, apparentMilliohms: apparentMilliohms, ratio: liveRatio)
+    }
+
+    private func currentStatus(contractVolts: Double?,
+                               apparentMilliohms: Double?,
+                               ratio: Double?) -> ImpedanceSplitStatus {
+        let v0 = (contractVolts != nil && baselineV0Offset != nil) ? (contractVolts! + baselineV0Offset!) : nil
+        return ImpedanceSplitStatus(
+            state: activeState,
+            baselineVolts: v0,
+            baselineMilliohms: baselineOhms.map { $0 * 1000.0 },
+            apparentMilliohms: apparentMilliohms,
+            ratio: ratio,
+            baselineSamples: samples.count
+        )
+    }
+
+    private func fitOLS(contractV: Double) -> (v0: Double, rOhms: Double)? {
+        guard samples.count >= 4 else { return nil }
+        let currents = samples.map(\.current)
+        guard let minI = currents.min(), let maxI = currents.max(),
+              (maxI - minI) >= 0.40 else { return nil }
+
+        let n = Double(samples.count)
+        let sumI = samples.reduce(0.0) { $0 + $1.current }
+        let sumV = samples.reduce(0.0) { $0 + $1.voltage }
+        let sumII = samples.reduce(0.0) { $0 + $1.current * $1.current }
+        let sumIV = samples.reduce(0.0) { $0 + $1.current * $1.voltage }
+        let sumVV = samples.reduce(0.0) { $0 + $1.voltage * $1.voltage }
+
+        let denom = n * sumII - sumI * sumI
+        guard denom > 0 else { return nil }
+        let slope = (n * sumIV - sumI * sumV) / denom
+        let intercept = (sumV - slope * sumI) / n
+        let rOhms = -slope
+
+        guard (0.04...0.85).contains(rOhms),
+              abs(intercept - contractV) <= 1.5 else { return nil }
+
+        let varianceV = sumVV - sumV * sumV / n
+        let rSquared = varianceV > 0 ? (slope * (sumIV - sumI * sumV / n)) / varianceV : 0
+        guard rSquared >= 0.88 else { return nil }
+
+        return (intercept, rOhms)
+    }
+}

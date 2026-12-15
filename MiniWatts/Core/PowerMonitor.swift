@@ -77,12 +77,11 @@ final class PowerMonitor {
     private(set) var levelRateIsGaugeAnchored = false
     /// Raw `UIDevice.current.batteryLevel` reported from UIKit (`0.0000...1.0000`).
     private(set) var uiDeviceBatteryLevel: Float?
-    /// Validated 1%-precision battery percentage from private UIKit/SystemStatus probes when available.
-    private(set) var exactBatteryPercent: Int?
-    private(set) var exactBatterySource: String?
-    private(set) var exactBatteryProbeSummary: String = "not probed"
-    /// Highest-precision battery percentage available (`exactBatteryPercent` or `powerd`).
-    var effectivePercent: Int? { exactBatteryPercent ?? snapshot.percent }
+    /// Live Ohm's Law baseline & apparent impedance ratio for instant dual-path detection.
+    private(set) var impedanceStatus: ImpedanceSplitStatus = .empty
+    /// Resolved split-path state combining `PMUConfiguration`, Ohm's Law, and `LevelRateCheck`.
+    private(set) var resolvedSplitState: SplitPathHardwareState = .unknown
+    private(set) var splitDetectionSource: String = "none"
     /// True when the current charge level is in or past the configured charge-limit plateau.
     private(set) var levelRateExcludedByLimit = false
     /// Exponentially smoothed Q0 cell/input efficiency ratio (`0.75...0.96`).
@@ -280,6 +279,7 @@ final class PowerMonitor {
     private let batteryCenter = BatteryCenterBridge()
     private let energy = EnergyAccumulator()
     private let resistance = PathResistanceMeter()
+    private let impedanceSplit = ImpedanceSplitDetector()
     private let store = SessionStore()
 
     private var task: Task<Void, Never>?
@@ -354,14 +354,8 @@ final class PowerMonitor {
         Task { await loadStoredSessions() }
     }
 
-    func updateExactBatteryProbe(uiDeviceLevel: Float,
-                                 exactPercent: Int?,
-                                 exactSource: String?,
-                                 summary: String) {
-        uiDeviceBatteryLevel = (uiDeviceLevel >= 0 && uiDeviceLevel <= 1) ? uiDeviceLevel : nil
-        exactBatteryPercent = exactPercent
-        exactBatterySource = exactSource
-        exactBatteryProbeSummary = summary
+    func updateUIDeviceBatteryLevel(_ level: Float) {
+        uiDeviceBatteryLevel = (level >= 0 && level <= 1) ? level : nil
     }
 
     /// Reads the session file off the main thread and merges it in.
@@ -445,6 +439,7 @@ final class PowerMonitor {
             devices = batteryCenter.read()
         }
 
+        impedanceStatus = impedanceSplit.add(current)
         let percentChanged = updateRateEstimate(current)
         updatePowerEstimates(current, percentJustChanged: percentChanged)
         appendLive(current)
@@ -509,7 +504,7 @@ final class PowerMonitor {
         energy.reset()
         sessionTotals = energy.totals
         currentSession = ChargeSession(start: snapshot.date,
-                                       startPercent: effectivePercent ?? 0,
+                                       startPercent: snapshot.percent ?? 0,
                                        adapterName: snapshot.adapterName,
                                        adapterRatedWatts: snapshot.adapterRatedWatts,
                                        isWireless: snapshot.isWirelessInput)
@@ -520,17 +515,19 @@ final class PowerMonitor {
     private func recordSample(_ snapshot: PowerSnapshot) {
         guard var session = currentSession else { return }
 
-        session.endPercent = effectivePercent ?? session.endPercent
+        session.endPercent = snapshot.percent ?? session.endPercent
         session.totals = energy.totals
         session.peakInputWatts = max(session.peakInputWatts, snapshot.inputWatts ?? 0)
         session.peakBatteryWatts = max(session.peakBatteryWatts, snapshot.batteryWatts ?? 0)
         if let temperature = snapshot.batteryTemperature {
             session.peakBatteryTemperature = max(session.peakBatteryTemperature ?? temperature, temperature)
         }
-        // The adapter identifies itself a beat after the plug event, so the name
-        // is filled in whenever it first becomes available.
+        // The adapter identifies itself a beat after the plug event, and may step up
+        // (e.g. 30 W -> 45 W) once PD negotiation completes, so track the highest rating.
         if session.adapterName == nil { session.adapterName = snapshot.adapterName }
-        if session.adapterRatedWatts == nil { session.adapterRatedWatts = snapshot.adapterRatedWatts }
+        if let rated = snapshot.adapterRatedWatts, rated > (session.adapterRatedWatts ?? 0) {
+            session.adapterRatedWatts = rated
+        }
         if let previous = lastThermalObservationDate {
             let interval = snapshot.date.timeIntervalSince(previous)
             if interval > 0, interval <= 10, thermal.state.isThrottling {
@@ -556,9 +553,12 @@ final class PowerMonitor {
                                                 levelRateInputWatts: levelRateInputWatts,
                                                 estimatedPercent: estimatedBatteryPercent,
                                                 pmuSystemLoadWatts: snapshot.pmuSystemLoadWatts,
-                                                splitPathState: snapshot.splitPathHardwareState.rawValue,
+                                                splitPathState: resolvedSplitState == .split
+                                                    ? "split(\(splitDetectionSource))"
+                                                    : resolvedSplitState.rawValue,
+                                                impedanceRatio: impedanceStatus.ratio,
                                                 calibrationGain: levelRateCalibrationGain,
-                                                percent: effectivePercent ?? session.endPercent,
+                                                percent: snapshot.percent ?? session.endPercent,
                                                 batteryTemperature: snapshot.batteryTemperature,
                                                 hottestTemperature: snapshot.hottestSensor?.value,
                                                 throttled: thermal.state.isThrottling))
@@ -697,7 +697,7 @@ final class PowerMonitor {
         guard snapshot.isCharging else { return false }
         if snapshot.isFinishingCharge || snapshot.isChargingOnHold { return true }
         guard chargeLimitPercent < 100 else { return false }
-        let level = effectivePercent ?? 0
+        let level = snapshot.percent ?? 0
         if chargeLimitMapsTo100 {
             return level >= 95
         }
@@ -716,7 +716,15 @@ final class PowerMonitor {
             lastSplitPathHardwareState = .unknown
             lastSplitTransitionDate = nil
         } else {
-            let currentState = snapshot.splitPathHardwareState
+            let currentState: SplitPathHardwareState = {
+                if snapshot.splitPathHardwareState == .split || impedanceStatus.state == .split {
+                    return .split
+                }
+                if impedanceStatus.state == .single || snapshot.splitPathHardwareState == .single {
+                    return .single
+                }
+                return .unknown
+            }()
             if currentState != .unknown {
                 if lastSplitPathHardwareState != .unknown && currentState != lastSplitPathHardwareState {
                     lastSplitTransitionDate = snapshot.date
@@ -726,7 +734,7 @@ final class PowerMonitor {
             }
         }
 
-        guard let percent = effectivePercent else {
+        guard let percent = snapshot.percent else {
             rateEstimateWatts = nil
             levelRateCheck = nil
             chargeForecast = nil
@@ -794,11 +802,37 @@ final class PowerMonitor {
         return percentJustChanged
     }
 
+    private func resolveSplitPath(_ snapshot: PowerSnapshot) -> (state: SplitPathHardwareState, source: String) {
+        if snapshot.splitPathHardwareState == .split {
+            return (.split, "pmu")
+        }
+        if impedanceStatus.state == .split {
+            return (.split, "ohm")
+        }
+        if impedanceStatus.state == .single {
+            return (.single, "ohm-single")
+        }
+        if snapshot.splitPathHardwareState == .single {
+            if levelRateCheck?.verdict == .sensorsShort,
+               lastSplitTransitionDate == nil,
+               snapshot.mayReadHalfInput,
+               (snapshot.inputWatts ?? 0) >= 14.0 {
+                return (.split, "level")
+            }
+            return (.single, "pmu-single")
+        }
+        if levelRateCheck?.verdict == .sensorsShort,
+           snapshot.mayReadHalfInput,
+           (snapshot.inputWatts ?? 0) >= 14.0 {
+            return (.split, "level")
+        }
+        return (.unknown, "none")
+    }
+
     /// Updates the two power estimators:
-    /// 1. Dual-path + live PMU SoC load (`2 * Q0 - P_sys`) when `PMUConfiguration` splits.
-    /// 2. Coulomb-integrated + 5%-anchor self-calibrating real-time rate estimator
-    ///    (instant output from Second 1 via `batteryWatts`, with fractional SOC tracking
-    ///    and 1st-step early fallback when no cell sensor exists).
+    /// 1. Dual-path + live PMU SoC load (`2 * Q0 - P_sys`) driven by `PMUConfiguration`,
+    ///    Ohm's Law `R_app / R_base` impedance jump, and `LevelRateCheck`.
+    /// 2. Plan B coulomb-integrated + 5%-anchor calibrated rate estimator.
     private func updatePowerEstimates(_ snapshot: PowerSnapshot, percentJustChanged: Bool) {
         if !snapshot.externalConnected {
             smoothedChargeEfficiency = nil
@@ -810,13 +844,16 @@ final class PowerMonitor {
             smoothedChargeEfficiency = smoothedChargeEfficiency.map { $0 * 0.8 + sampleEff * 0.2 } ?? sampleEff
         }
 
-        let forceDual = snapshot.splitPathHardwareState == .unknown
-            && (levelRateCheck?.verdict == .sensorsShort)
-            && snapshot.mayReadHalfInput
-            && (snapshot.inputWatts ?? 0) >= 14.0
-        let suppressDual = (snapshot.splitPathHardwareState == .single)
-            || (levelRateCheck?.verdict == .agrees)
-        dualPathEstimate = suppressDual ? nil : snapshot.dualPathEstimate(forceActive: forceDual)
+        let (splitState, splitSource) = resolveSplitPath(snapshot)
+        resolvedSplitState = splitState
+        splitDetectionSource = splitSource
+
+        let suppressDual = (levelRateCheck?.verdict == .agrees && splitState != .split)
+        if splitState == .split && !suppressDual {
+            dualPathEstimate = snapshot.dualPathEstimate(forceActive: true)
+        } else {
+            dualPathEstimate = nil
+        }
 
         guard snapshot.isCharging, !levelRateExcludedByLimit else {
             coulombPercent = nil
@@ -832,7 +869,6 @@ final class PowerMonitor {
             return
         }
 
-        let splitState = snapshot.splitPathHardwareState
         if splitState != .unknown {
             if lastGainSplitState != .unknown && splitState != lastGainSplitState {
                 coulombGain = (splitState == .split) ? 2.0 : 1.0
@@ -842,14 +878,14 @@ final class PowerMonitor {
         }
 
         if coulombAnchorPercent == nil {
-            coulombAnchorPercent = effectivePercent
-            coulombPercent = effectivePercent.map(Double.init)
+            coulombAnchorPercent = snapshot.percent
+            coulombPercent = snapshot.percent.map(Double.init)
             lastCoulombTickDate = snapshot.date
             coulombGain = (splitState == .split) ? 2.0 : 1.0
             coulombGaugeCalibrated = false
         }
 
-        if percentJustChanged, let p = effectivePercent {
+        if percentJustChanged, let p = snapshot.percent {
             coulombAnchorPercent = p
             coulombPercent = Double(p)
             let transitions = Array(percentLog.dropFirst())
@@ -910,7 +946,7 @@ final class PowerMonitor {
                 let dt = snapshot.date.timeIntervalSince(prevDate)
                 if dt > 0, dt <= 10, effectiveBatteryWattHours > 0 {
                     let deltaPct = (liveCellW * dt / 3600.0) / effectiveBatteryWattHours * 100.0
-                    let anchor = Double(coulombAnchorPercent ?? effectivePercent ?? 0)
+                    let anchor = Double(coulombAnchorPercent ?? snapshot.percent ?? 0)
                     let nextPct = (coulombPercent ?? anchor) + deltaPct
                     coulombPercent = min(max(nextPct, anchor - 0.5), min(anchor + 4.95, 100.0))
                 }
@@ -993,7 +1029,7 @@ final class PowerMonitor {
             let dt = snapshot.date.timeIntervalSince(prevDate)
             if dt > 0, dt <= 10, effectiveBatteryWattHours > 0 {
                 let deltaPct = (cellW * dt / 3600.0) / effectiveBatteryWattHours * 100.0
-                let anchor = Double(coulombAnchorPercent ?? effectivePercent ?? 0)
+                let anchor = Double(coulombAnchorPercent ?? snapshot.percent ?? 0)
                 let nextPct = (coulombPercent ?? anchor) + deltaPct
                 coulombPercent = min(max(nextPct, anchor - 0.5), min(anchor + 4.95, 100.0))
             }

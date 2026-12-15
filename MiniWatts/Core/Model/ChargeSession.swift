@@ -14,6 +14,7 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
     let estimatedPercent: Double?
     let pmuSystemLoadWatts: Double?
     let splitPathState: String?
+    let impedanceRatio: Double?
     let calibrationGain: Double?
     let percent: Int
     let batteryTemperature: Double?
@@ -32,6 +33,7 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
          estimatedPercent: Double? = nil,
          pmuSystemLoadWatts: Double? = nil,
          splitPathState: String? = nil,
+         impedanceRatio: Double? = nil,
          calibrationGain: Double? = nil,
          percent: Int,
          batteryTemperature: Double?,
@@ -46,6 +48,7 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
         self.estimatedPercent = estimatedPercent
         self.pmuSystemLoadWatts = pmuSystemLoadWatts
         self.splitPathState = splitPathState
+        self.impedanceRatio = impedanceRatio
         self.calibrationGain = calibrationGain
         self.percent = percent
         self.batteryTemperature = batteryTemperature
@@ -188,7 +191,7 @@ nonisolated struct ChargeSession: Codable, Identifiable, Hashable {
         meta("SampleCount", "\(samples.count)")
 
         lines.append("")
-        lines.append("Offset_s,Elapsed,Percent,EstPercent,RawInput_W,RawCell_W,InputVoltage_V,PMUSysLoad_W,SplitState,DualPathEst_W,LevelRateEst_W,CalibGain_k,BatteryTemp_C,HottestTemp_C,Throttled")
+        lines.append("Offset_s,Elapsed,Percent,EstPercent,RawInput_W,RawCell_W,InputVoltage_V,PMUSysLoad_W,SplitState,ImpedanceRatio,DualPathEst_W,LevelRateEst_W,CalibGain_k,BatteryTemp_C,HottestTemp_C,Throttled")
 
         for s in samples {
             let row = [
@@ -201,6 +204,7 @@ nonisolated struct ChargeSession: Codable, Identifiable, Hashable {
                 fmt(s.inputVoltage, 3),
                 fmt(s.pmuSystemLoadWatts, 2),
                 escape(s.splitPathState ?? ""),
+                fmt(s.impedanceRatio, 2),
                 fmt(s.dualPathInputWatts, 2),
                 fmt(s.levelRateInputWatts, 2),
                 fmt(s.calibrationGain, 2),

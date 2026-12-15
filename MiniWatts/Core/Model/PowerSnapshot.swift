@@ -652,7 +652,7 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
     /// cell charge, while the secondary slave path supplies only the other half
     /// of cell charge, so `P_in ≈ 2 * P_in_Q0 - P_sys`.
     func dualPathEstimate(forceActive: Bool = false) -> DualPathPowerEstimate? {
-        guard splitPathHardwareState != .single else { return nil }
+        if !forceActive && splitPathHardwareState == .single { return nil }
         guard forceActive || isPMUSplitPathLikely,
               isCharging,
               let rawIn = inputWatts, rawIn > 2.0,
@@ -675,9 +675,8 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
             measured = false
         }
         let estIn = max(rawIn * 2 - sys, estCell)
-        if let ceiling = adapterCeilingWatts ?? adapterRatedWatts,
-           ceiling > 0,
-           estIn > ceiling * 1.05 {
+        let maxContract = max(adapterCeilingWatts ?? 0, adapterRatedWatts ?? 0, negotiatedProfile?.watts ?? 0)
+        if maxContract > 0, estIn > maxContract * 1.05 {
             return nil
         }
         return DualPathPowerEstimate(inputWatts: estIn,

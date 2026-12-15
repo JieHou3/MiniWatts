@@ -358,10 +358,16 @@ struct DebugView: View {
             return String(format: "%.2f W (cell %.2f W)", inW, cellW)
         }()
         powerLines.append("display mode = \(monitor.powerDisplayMode.rawValue), dual-path est = \(dualText), level-rate est = \(levelText)")
+        let uiLevelText = monitor.uiDeviceBatteryLevel.map { String(format: "%.4f (%.2f%%)", $0, Double($0) * 100) } ?? "unavailable"
         let coulombText = monitor.estimatedBatteryPercent.map { String(format: "%.2f%%", $0) } ?? "unavailable"
         let gainText = monitor.levelRateCalibrationGain.map { String(format: "%.2f", $0) } ?? "—"
-        powerLines.append("exact battery probe = \(monitor.exactBatteryProbeSummary)")
-        powerLines.append("coulomb SOC = \(coulombText), calibrationGain k = \(gainText) (anchored=\(monitor.levelRateIsGaugeAnchored))")
+        let ohm = monitor.impedanceStatus
+        let v0Text = ohm.baselineVolts.map { String(format: "%.3f V", $0) } ?? "—"
+        let rBaseText = ohm.baselineMilliohms.map { String(format: "%.0f mΩ (n=%d)", $0, ohm.baselineSamples) } ?? "unfit (n=\(ohm.baselineSamples))"
+        let rAppText = ohm.apparentMilliohms.map { String(format: "%.0f mΩ", $0) } ?? "—"
+        let ratioText = ohm.ratio.map { String(format: "%.2f×", $0) } ?? "—"
+        powerLines.append("Ohm baseline: V0=\(v0Text), R_base=\(rBaseText), R_app=\(rAppText), ratio=\(ratioText) -> \(monitor.resolvedSplitState.rawValue) (source=\(monitor.splitDetectionSource))")
+        powerLines.append("UIDevice.batteryLevel = \(uiLevelText), coulomb SOC = \(coulombText), calibrationGain k = \(gainText) (anchored=\(monitor.levelRateIsGaugeAnchored))")
         if let check = monitor.levelRateCheck {
             powerLines.append(String(format: "level check: +%d%% in %.0f s = %.2f W at %.2f Wh, cell sensors %.2f W, ratio %.2f — %@",
                                      check.percentRise, check.span, check.levelWatts, check.packWattHours,

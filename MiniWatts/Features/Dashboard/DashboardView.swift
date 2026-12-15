@@ -137,7 +137,7 @@ struct DashboardView: View {
     private var batteryPanel: some View {
         Panel("Battery", systemImage: "battery.100") {
             VStack(spacing: 12) {
-                if let percent = monitor.effectivePercent {
+                if let percent = snapshot.percent {
                     BarRow(title: Text("Charge level"),
                            detail: "\(percent)%",
                            fraction: Double(percent) / 100,
@@ -177,7 +177,7 @@ struct DashboardView: View {
     @ViewBuilder
     private var forecastPanel: some View {
         if plugged, snapshot.isCharging, !snapshot.isChargingOnHold,
-           let percent = monitor.effectivePercent, percent < 100 {
+           let percent = snapshot.percent, percent < 100 {
             Panel("Charge forecast", systemImage: "clock") {
                 if let forecast = monitor.chargeForecast {
                     VStack(alignment: .leading, spacing: 12) {
@@ -310,9 +310,12 @@ struct DashboardView: View {
         }
         let dualFootnote: Text? = {
             if let est = monitor.dualPathEstimate {
+                if monitor.splitDetectionSource == "ohm", let ratio = monitor.impedanceStatus.ratio {
+                    return Text(verbatim: String(format: "−%.1f W sys · %.1f× R", est.systemLoadWatts, ratio))
+                }
                 return Text(verbatim: String(format: "−%.1f W sys", est.systemLoadWatts))
             }
-            if snapshot.splitPathHardwareState == .single {
+            if monitor.resolvedSplitState == .single {
                 return Text("single-path (full)")
             }
             return Text("inactive")
