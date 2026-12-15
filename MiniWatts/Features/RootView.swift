@@ -33,11 +33,13 @@ struct RootView: View {
                 .allowsHitTesting(false)
         }
         .task {
+            UIDevice.current.isBatteryMonitoringEnabled = true
             // Every glance is fed from the tick rather than from `onChange`: SwiftUI
             // stops updating views once the app is off screen, and off screen is
             // exactly where the floating meter earns its keep. Each consumer
             // throttles itself; this only hands over the reading.
             monitor.onTick = { [liveActivity, widgets, floatingMeter] snapshot in
+                monitor.updateUIDeviceBatteryLevel(UIDevice.current.batteryLevel)
                 let reading = ChargeReading(snapshot)
                 floatingMeter.render(snapshot: snapshot,
                                      thermalState: monitor.thermal.state,

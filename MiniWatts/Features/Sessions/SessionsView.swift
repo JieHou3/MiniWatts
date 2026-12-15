@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 extension ChargeSession {
     /// The adapter's own name is hardware and is shown verbatim; the fallback is
@@ -31,6 +32,7 @@ extension ChargeSession {
 struct SessionsView: View {
     @Environment(PowerMonitor.self) private var monitor
     @State private var confirmingDelete = false
+    @State private var exportedFile: ExportedSessionFile?
 
     static func hasEstimatedSamples(_ samples: [ChargeSample]) -> Bool {
         samples.contains { $0.dualPathInputWatts != nil || $0.levelRateInputWatts != nil }
@@ -66,6 +68,9 @@ struct SessionsView: View {
                             titleVisibility: .visible) {
             Button("Delete all", role: .destructive) { monitor.deleteAllSessions() }
             Button("Cancel", role: .cancel) {}
+        }
+        .sheet(item: $exportedFile) { item in
+            SessionActivitySheet(url: item.url)
         }
     }
 
@@ -112,6 +117,21 @@ struct SessionsView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                Button {
+                    if let url = SessionCSVExporter.write(session, monitor: monitor) {
+                        exportedFile = ExportedSessionFile(url: url)
+                    }
+                } label: {
+                    Label("Export CSV", systemImage: "square.and.arrow.up")
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.mwAccent.opacity(0.12))
+                        )
+                }
+                .tint(.mwAccent)
             }
         }
         .overlay(
@@ -193,6 +213,7 @@ struct SessionDetailView: View {
     let session: ChargeSession
     @Environment(PowerMonitor.self) private var monitor
     @Environment(\.dismiss) private var dismiss
+    @State private var exportedFile: ExportedSessionFile?
 
     var body: some View {
         ZStack {
@@ -213,7 +234,17 @@ struct SessionDetailView: View {
         .navigationTitle(session.titleText)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    if let url = SessionCSVExporter.write(session, monitor: monitor) {
+                        exportedFile = ExportedSessionFile(url: url)
+                    }
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel(Text("Export CSV"))
+                .tint(.mwAccent)
+
                 Button(role: .destructive) {
                     monitor.deleteSession(session)
                     dismiss()
@@ -222,6 +253,9 @@ struct SessionDetailView: View {
                 }
                 .tint(.mwDanger)
             }
+        }
+        .sheet(item: $exportedFile) { item in
+            SessionActivitySheet(url: item.url)
         }
     }
 
@@ -408,4 +442,43 @@ private struct EstimatedPowerPanel: View {
             }
         }
     }
+}
+
+private enum SessionCSVExporter {
+    static func write(_ session: ChargeSession, monitor: PowerMonitor) -> URL? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let filename = "MiniWatts-session-\(formatter.string(from: session.start)).csv"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        let csv = session.exportCSV(deviceModel: monitor.deviceModelIdentifier,
+                                    appVersion: SettingsView.versionText,
+                                    effectiveBatteryWh: monitor.effectiveBatteryWattHours,
+                                    batteryHealthPercent: monitor.batteryHealthPercent,
+                                    chargeLimitPercent: monitor.chargeLimitPercent,
+                                    chargeLimitMapsTo100: monitor.chargeLimitMapsTo100,
+                                    uiDeviceBatteryLevel: monitor.uiDeviceBatteryLevel)
+        guard let data = csv.data(using: .utf8) else { return nil }
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+}
+
+private struct ExportedSessionFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct SessionActivitySheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

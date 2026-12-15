@@ -358,6 +358,10 @@ struct DebugView: View {
             return String(format: "%.2f W (cell %.2f W)", inW, cellW)
         }()
         powerLines.append("display mode = \(monitor.powerDisplayMode.rawValue), dual-path est = \(dualText), level-rate est = \(levelText)")
+        let uiLevelText = monitor.uiDeviceBatteryLevel.map { String(format: "%.4f (%.2f%%)", $0, Double($0) * 100) } ?? "unavailable"
+        let coulombText = monitor.estimatedBatteryPercent.map { String(format: "%.2f%%", $0) } ?? "unavailable"
+        let gainText = monitor.levelRateCalibrationGain.map { String(format: "%.2f", $0) } ?? "—"
+        powerLines.append("UIDevice.batteryLevel = \(uiLevelText), coulomb SOC = \(coulombText), calibrationGain k = \(gainText) (anchored=\(monitor.levelRateIsGaugeAnchored))")
         if let check = monitor.levelRateCheck {
             powerLines.append(String(format: "level check: +%d%% in %.0f s = %.2f W at %.2f Wh, cell sensors %.2f W, ratio %.2f — %@",
                                      check.percentRise, check.span, check.levelWatts, check.packWattHours,

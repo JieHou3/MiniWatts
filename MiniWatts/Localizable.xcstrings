@@ -274,6 +274,16 @@
         }
       }
     },
+    "Dual-path subtracts live PMU SoC and LDO system load (2 × Q0 − P_sys) when iPhone 18 Pro splits high-power charging. %-rate integrates live cell energy from Second 1 alongside fractional SOC (%) and automatically calibrates gain k at each 5% system step (with a 1-step early fallback if cell sensors are absent)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当 iPhone 18 Pro 在高功率下启用双路分流充电时，双路模式会扣除实时 PMU SoC 与 LDO 系统负载（2 × Q0 − P_sys）。电量速率模式则改为开局第 1 秒即起算的库仑积分模型，实时追踪精细小数电量（%）并在每次系统 5% 跳变到达时自动校准增益系数 k（无电芯传感器时也只需等待 1 次跳变即可给出兜底估算）。"
+          }
+        }
+      }
+    },
     "Effective capacity" : {
       "localizations" : {
         "zh-Hans" : {
@@ -310,6 +320,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "电量速率估算输入"
+          }
+        }
+      }
+    },
+    "Export CSV" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出 CSV 记录"
           }
         }
       }
@@ -440,6 +460,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "可能只读到一半"
+          }
+        }
+      }
+    },
+    "needs 1 step" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需等待 1 次电量跳变"
           }
         }
       }

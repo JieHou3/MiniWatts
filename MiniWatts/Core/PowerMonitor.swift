@@ -69,6 +69,14 @@ final class PowerMonitor {
     /// Battery-level rate charge power into the cell (W) and inferred input (W).
     private(set) var levelRateBatteryWatts: Double?
     private(set) var levelRateInputWatts: Double?
+    /// Continuous coulomb-integrated fractional battery % anchored to real gauge jumps.
+    private(set) var estimatedBatteryPercent: Double?
+    /// Empirical gain (`gaugeWh / cellSensorWh`) applied to `batteryWatts` in the coulomb estimator.
+    private(set) var levelRateCalibrationGain: Double?
+    /// True once at least one real gauge transition calibrated `levelRateCalibrationGain`.
+    private(set) var levelRateIsGaugeAnchored = false
+    /// Raw `UIDevice.current.batteryLevel` reported from UIKit (`0.0000...1.0000`).
+    private(set) var uiDeviceBatteryLevel: Float?
     /// True when the current charge level is in or past the configured charge-limit plateau.
     private(set) var levelRateExcludedByLimit = false
     /// Exponentially smoothed Q0 cell/input efficiency ratio (`0.75...0.96`).
@@ -297,6 +305,12 @@ final class PowerMonitor {
     private var lastRateObservationDate: Date?
     private var lastSplitPathHardwareState: SplitPathHardwareState = .unknown
     private var lastSplitTransitionDate: Date?
+    private var coulombPercent: Double?
+    private var lastCoulombTickDate: Date?
+    private var coulombAnchorPercent: Int?
+    private var coulombGain: Double = 1.0
+    private var coulombGaugeCalibrated = false
+    private var lastGainSplitState: SplitPathHardwareState = .unknown
     private var stableHoldState: ChargeHoldState?
     private var holdCandidate: ChargeHoldState?
     private var holdCandidateSince: Date?
@@ -332,6 +346,10 @@ final class PowerMonitor {
         sensorServiceCount = probeService.initialServiceCount
         collectDiagnostics()
         Task { await loadStoredSessions() }
+    }
+
+    func updateUIDeviceBatteryLevel(_ level: Float) {
+        uiDeviceBatteryLevel = (level >= 0 && level <= 1) ? level : nil
     }
 
     /// Reads the session file off the main thread and merges it in.
@@ -524,6 +542,10 @@ final class PowerMonitor {
                                                 inputVoltage: inputVoltage,
                                                 dualPathInputWatts: dualPathEstimate?.inputWatts,
                                                 levelRateInputWatts: levelRateInputWatts,
+                                                estimatedPercent: estimatedBatteryPercent,
+                                                pmuSystemLoadWatts: snapshot.pmuSystemLoadWatts,
+                                                splitPathState: snapshot.splitPathHardwareState.rawValue,
+                                                calibrationGain: levelRateCalibrationGain,
                                                 percent: snapshot.percent ?? session.endPercent,
                                                 batteryTemperature: snapshot.batteryTemperature,
                                                 hottestTemperature: snapshot.hottestSensor?.value,
@@ -760,8 +782,11 @@ final class PowerMonitor {
         return percentJustChanged
     }
 
-    /// Updates the two power estimators (dual-path + SoC load, and cadence-controlled
-    /// battery-level rate) while keeping `snapshot.inputWatts` untouched.
+    /// Updates the two power estimators:
+    /// 1. Dual-path + live PMU SoC load (`2 * Q0 - P_sys`) when `PMUConfiguration` splits.
+    /// 2. Coulomb-integrated + 5%-anchor self-calibrating real-time rate estimator
+    ///    (instant output from Second 1 via `batteryWatts`, with fractional SOC tracking
+    ///    and 1st-step early fallback when no cell sensor exists).
     private func updatePowerEstimates(_ snapshot: PowerSnapshot, percentJustChanged: Bool) {
         if !snapshot.externalConnected {
             smoothedChargeEfficiency = nil
@@ -782,44 +807,173 @@ final class PowerMonitor {
         dualPathEstimate = suppressDual ? nil : snapshot.dualPathEstimate(forceActive: forceDual)
 
         guard snapshot.isCharging, !levelRateExcludedByLimit else {
+            coulombPercent = nil
+            lastCoulombTickDate = nil
+            coulombAnchorPercent = nil
+            coulombGaugeCalibrated = false
+            lastGainSplitState = .unknown
+            estimatedBatteryPercent = nil
+            levelRateCalibrationGain = nil
+            levelRateIsGaugeAnchored = false
             levelRateBatteryWatts = nil
             levelRateInputWatts = nil
             return
+        }
+
+        let splitState = snapshot.splitPathHardwareState
+        if splitState != .unknown {
+            if lastGainSplitState != .unknown && splitState != lastGainSplitState {
+                coulombGain = (splitState == .split) ? 2.0 : 1.0
+                coulombGaugeCalibrated = false
+            }
+            lastGainSplitState = splitState
+        }
+
+        if coulombAnchorPercent == nil {
+            coulombAnchorPercent = snapshot.percent
+            coulombPercent = snapshot.percent.map(Double.init)
+            lastCoulombTickDate = snapshot.date
+            coulombGain = (splitState == .split) ? 2.0 : 1.0
+            coulombGaugeCalibrated = false
+        }
+
+        if percentJustChanged, let p = snapshot.percent {
+            coulombAnchorPercent = p
+            coulombPercent = Double(p)
+            let transitions = Array(percentLog.dropFirst())
+            let transitionCutoff = lastSplitTransitionDate ?? .distantPast
+            if transitions.count >= 2 {
+                let window = Array(transitions.suffix(3))
+                if let first = window.first, let last = window.last,
+                   first.date >= transitionCutoff,
+                   let span = Optional(last.date.timeIntervalSince(first.date)), span >= 20,
+                   let rise = Optional(last.percent - first.percent), rise > 0,
+                   let sensorWh = Optional(last.cellWattHours - first.cellWattHours), sensorWh > 0.01,
+                   (last.cellSeconds - first.cellSeconds) >= span * 0.8 {
+                    let gaugeWh = Double(rise) / 100.0 * effectiveBatteryWattHours
+                    let rawGain = gaugeWh / sensorWh
+                    let bounds: ClosedRange<Double> = {
+                        switch splitState {
+                        case .single: return 0.75...1.30
+                        case .split: return 1.50...2.35
+                        case .unknown: return 0.75...2.35
+                        }
+                    }()
+                    let clampedGain = min(max(rawGain, bounds.lowerBound), bounds.upperBound)
+                    coulombGain = coulombGaugeCalibrated ? (coulombGain * 0.4 + clampedGain * 0.6) : clampedGain
+                    coulombGaugeCalibrated = true
+                }
+            }
         }
 
         let cadence = max(estimationUpdateInterval, 1)
-        guard tick % cadence == 0 || percentJustChanged || levelRateBatteryWatts == nil else { return }
+        let shouldPublish = (tick % cadence == 0) || percentJustChanged || levelRateBatteryWatts == nil
 
-        let transitions = Array(percentLog.dropFirst())
-        guard transitions.count >= 2,
-              let first = transitions.first,
-              let last = transitions.last,
-              last.percent - first.percent > 0 else {
-            levelRateBatteryWatts = nil
-            levelRateInputWatts = nil
+        if let rawCell = snapshot.batteryWatts, rawCell > 0 {
+            if splitState == .single && coulombGain > 1.35 {
+                coulombGain = 1.0
+                coulombGaugeCalibrated = false
+            }
+            var liveCellW = rawCell * coulombGain
+            if let ceiling = snapshot.adapterCeilingWatts ?? snapshot.adapterRatedWatts, ceiling > 0 {
+                liveCellW = min(liveCellW, ceiling * 1.02)
+            }
+
+            if let prevDate = lastCoulombTickDate {
+                let dt = snapshot.date.timeIntervalSince(prevDate)
+                if dt > 0, dt <= 10, effectiveBatteryWattHours > 0 {
+                    let deltaPct = (liveCellW * dt / 3600.0) / effectiveBatteryWattHours * 100.0
+                    let anchor = Double(coulombAnchorPercent ?? snapshot.percent ?? 0)
+                    let nextPct = (coulombPercent ?? anchor) + deltaPct
+                    coulombPercent = min(max(nextPct, anchor - 0.5), min(anchor + 4.95, 100.0))
+                }
+            }
+            lastCoulombTickDate = snapshot.date
+            estimatedBatteryPercent = coulombPercent
+            levelRateCalibrationGain = coulombGain
+            levelRateIsGaugeAnchored = coulombGaugeCalibrated
+
+            if shouldPublish {
+                let efficiency = smoothedChargeEfficiency ?? 0.88
+                var liveInW = liveCellW / efficiency
+                if let ceiling = snapshot.adapterCeilingWatts ?? snapshot.adapterRatedWatts, ceiling > 0 {
+                    liveInW = min(liveInW, ceiling * 1.05)
+                }
+                levelRateBatteryWatts = liveCellW
+                levelRateInputWatts = liveInW
+            }
             return
         }
 
-        let window = Array(transitions.suffix(3))
-        guard let wFirst = window.first, let wLast = window.last else { return }
-        let wHours = wLast.date.timeIntervalSince(wFirst.date) / 3600
-        let wRise = wLast.percent - wFirst.percent
-        guard wHours > 0, wRise > 0 else { return }
+        // Sensorless fallback (e.g., when batteryWatts is unavailable): cut cold-start
+        // in half by emitting a provisional estimate on the 1st transition (`percentLog.count == 2`),
+        // then upgrading to exact boundary-to-boundary rate at `transitions.count >= 2`.
+        if shouldPublish {
+            let transitions = Array(percentLog.dropFirst())
+            var resolvedCellWatts: Double?
+            var isAnchored = false
 
-        let anchorCellWatts = Double(wRise) / 100.0 * effectiveBatteryWattHours / wHours
-        let stepPercent = max(wLast.percent - window[window.count - 2].percent, 1)
-        let elapsedSinceLast = snapshot.date.timeIntervalSince(wLast.date)
-        let cellWatts: Double
-        if elapsedSinceLast > 15 {
-            let maxPossibleWatts = Double(stepPercent) / 100.0 * effectiveBatteryWattHours / (elapsedSinceLast / 3600.0)
-            cellWatts = min(anchorCellWatts, maxPossibleWatts)
-        } else {
-            cellWatts = anchorCellWatts
+            if transitions.count >= 2 {
+                let window = Array(transitions.suffix(3))
+                if let wFirst = window.first, let wLast = window.last {
+                    let wHours = wLast.date.timeIntervalSince(wFirst.date) / 3600
+                    let wRise = wLast.percent - wFirst.percent
+                    if wHours > 0, wRise > 0 {
+                        let anchorCellWatts = Double(wRise) / 100.0 * effectiveBatteryWattHours / wHours
+                        let stepPercent = max(wLast.percent - window[window.count - 2].percent, 1)
+                        let elapsedSinceLast = snapshot.date.timeIntervalSince(wLast.date)
+                        if elapsedSinceLast > 15 {
+                            let maxPossibleWatts = Double(stepPercent) / 100.0 * effectiveBatteryWattHours / (elapsedSinceLast / 3600.0)
+                            resolvedCellWatts = min(anchorCellWatts, maxPossibleWatts)
+                        } else {
+                            resolvedCellWatts = anchorCellWatts
+                        }
+                        isAnchored = true
+                    }
+                }
+            } else if percentLog.count == 2 {
+                let first = percentLog[0]
+                let last = percentLog[1]
+                let rise = last.percent - first.percent
+                let hours = last.date.timeIntervalSince(first.date) / 3600
+                if rise > 0, hours > 0 {
+                    let expectedRise = rise >= 5 ? Double(rise) * 0.6 : Double(rise)
+                    let provisionalCellWatts = expectedRise / 100.0 * effectiveBatteryWattHours / hours
+                    let elapsedSinceLast = snapshot.date.timeIntervalSince(last.date)
+                    if elapsedSinceLast > 15 {
+                        let maxPossibleWatts = Double(rise) / 100.0 * effectiveBatteryWattHours / (elapsedSinceLast / 3600.0)
+                        resolvedCellWatts = min(provisionalCellWatts, maxPossibleWatts)
+                    } else {
+                        resolvedCellWatts = provisionalCellWatts
+                    }
+                    isAnchored = false
+                }
+            }
+
+            if let cellW = resolvedCellWatts {
+                let efficiency = smoothedChargeEfficiency ?? 0.88
+                levelRateBatteryWatts = cellW
+                levelRateInputWatts = cellW / efficiency
+                levelRateIsGaugeAnchored = isAnchored
+            } else {
+                levelRateBatteryWatts = nil
+                levelRateInputWatts = nil
+                levelRateIsGaugeAnchored = false
+            }
         }
 
-        let efficiency = smoothedChargeEfficiency ?? 0.88
-        levelRateBatteryWatts = cellWatts
-        levelRateInputWatts = cellWatts / efficiency
+        if let prevDate = lastCoulombTickDate, let cellW = levelRateBatteryWatts {
+            let dt = snapshot.date.timeIntervalSince(prevDate)
+            if dt > 0, dt <= 10, effectiveBatteryWattHours > 0 {
+                let deltaPct = (cellW * dt / 3600.0) / effectiveBatteryWattHours * 100.0
+                let anchor = Double(coulombAnchorPercent ?? snapshot.percent ?? 0)
+                let nextPct = (coulombPercent ?? anchor) + deltaPct
+                coulombPercent = min(max(nextPct, anchor - 0.5), min(anchor + 4.95, 100.0))
+            }
+        }
+        lastCoulombTickDate = snapshot.date
+        estimatedBatteryPercent = coulombPercent
+        levelRateCalibrationGain = nil
     }
 
     /// Adds this tick's cell-sensor watts to the running integral, trapezoid by

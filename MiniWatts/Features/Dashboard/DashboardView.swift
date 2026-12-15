@@ -320,9 +320,15 @@ struct DashboardView: View {
         let levelFootnote: Text? = {
             if monitor.levelRateExcludedByLimit { return Text("paused at limit") }
             if let cellW = monitor.levelRateBatteryWatts {
+                if let estPct = monitor.estimatedBatteryPercent {
+                    if let gain = monitor.levelRateCalibrationGain {
+                        return Text(verbatim: String(format: "%.2f%% · k=%.2f", estPct, gain))
+                    }
+                    return Text(verbatim: String(format: "%.2f%% · cell %.1f W", estPct, cellW))
+                }
                 return Text(verbatim: String(format: "cell %.1f W", cellW))
             }
-            return Text("needs 2 steps")
+            return Text("needs 1 step")
         }()
 
         return Panel("Power estimation", systemImage: "wand.and.stars",

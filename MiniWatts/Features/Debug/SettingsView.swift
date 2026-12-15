@@ -274,7 +274,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
 
-                Text("Dual-path subtracts live PMU SoC and LDO system load (2 × Q0 − P_sys) when iPhone 18 Pro splits high-power charging. %-rate converts battery growth rate and Q0 efficiency into input watts, updating at the chosen cadence. Note: iOS 17–27 exposes battery level to sandboxed apps in 5% steps rather than 0.1%, so %-rate refines at each reported step and decays smoothly between steps.")
+                Text("Dual-path subtracts live PMU SoC and LDO system load (2 × Q0 − P_sys) when iPhone 18 Pro splits high-power charging. %-rate integrates live cell energy from Second 1 alongside fractional SOC (%) and automatically calibrates gain k at each 5% system step (with a 1-step early fallback if cell sensors are absent).")
                     .font(.caption)
                     .foregroundStyle(Color.mwMuted)
                     .fixedSize(horizontal: false, vertical: true)

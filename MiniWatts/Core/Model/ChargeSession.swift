@@ -11,6 +11,10 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
     let inputVoltage: Double?
     let dualPathInputWatts: Double?
     let levelRateInputWatts: Double?
+    let estimatedPercent: Double?
+    let pmuSystemLoadWatts: Double?
+    let splitPathState: String?
+    let calibrationGain: Double?
     let percent: Int
     let batteryTemperature: Double?
     let hottestTemperature: Double?
@@ -25,6 +29,10 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
          inputVoltage: Double? = nil,
          dualPathInputWatts: Double? = nil,
          levelRateInputWatts: Double? = nil,
+         estimatedPercent: Double? = nil,
+         pmuSystemLoadWatts: Double? = nil,
+         splitPathState: String? = nil,
+         calibrationGain: Double? = nil,
          percent: Int,
          batteryTemperature: Double?,
          hottestTemperature: Double?,
@@ -35,6 +43,10 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
         self.inputVoltage = inputVoltage
         self.dualPathInputWatts = dualPathInputWatts
         self.levelRateInputWatts = levelRateInputWatts
+        self.estimatedPercent = estimatedPercent
+        self.pmuSystemLoadWatts = pmuSystemLoadWatts
+        self.splitPathState = splitPathState
+        self.calibrationGain = calibrationGain
         self.percent = percent
         self.batteryTemperature = batteryTemperature
         self.hottestTemperature = hottestTemperature
@@ -118,6 +130,87 @@ nonisolated struct ChargeSession: Codable, Identifiable, Hashable {
         guard let estimate, estimate.sampleCount >= (pathSamples ?? 0) else { return }
         pathMilliohms = estimate.milliohms
         pathSamples = estimate.sampleCount
+    }
+
+    /// Exports session summary metadata and per-sample telemetry (including power
+    /// estimation curves, fractional coulomb SOC, PMU system load, and split-path
+    /// state) as UTF-8 CSV for spreadsheet analysis or sharing.
+    func exportCSV(deviceModel: String,
+                   appVersion: String,
+                   effectiveBatteryWh: Double,
+                   batteryHealthPercent: Double,
+                   chargeLimitPercent: Int,
+                   chargeLimitMapsTo100: Bool,
+                   uiDeviceBatteryLevel: Float?) -> String {
+        func escape(_ raw: String) -> String {
+            if raw.contains(",") || raw.contains("\"") || raw.contains("\n") {
+                return "\"" + raw.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+            }
+            return raw
+        }
+        func fmt(_ value: Double?, _ decimals: Int = 2) -> String {
+            guard let value, value.isFinite else { return "" }
+            return String(format: "%.\(decimals)f", value)
+        }
+
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+
+        var lines: [String] = ["Field,Value"]
+        func meta(_ key: String, _ value: String) {
+            lines.append("\(escape(key)),\(escape(value))")
+        }
+
+        meta("AppVersion", appVersion)
+        meta("Device", deviceModel)
+        meta("Start", iso.string(from: start))
+        meta("End", end.map { iso.string(from: $0) } ?? "in_progress")
+        meta("Duration_s", String(format: "%.0f", duration))
+        meta("Adapter", adapterName ?? (isWireless ? "Wireless charger" : "Unknown adapter"))
+        meta("Rated_W", fmt(adapterRatedWatts, 0))
+        meta("Transport", isWireless ? "Wireless" : "USB-C")
+        meta("StartPercent", "\(startPercent)")
+        meta("EndPercent", "\(endPercent)")
+        meta("GainedPercent", "\(gainedPercent)")
+        meta("Delivered_Wh", fmt(totals.measuredInputWattHours, 3))
+        meta("Stored_Wh", fmt(totals.batteryWattHours, 3))
+        meta("CellShare_pct", fmt(totals.chargePathEfficiencyPercent, 1))
+        meta("PeakInput_W", fmt(peakInputWatts, 2))
+        meta("PeakCell_W", fmt(peakBatteryWatts, 2))
+        meta("PeakBatteryTemp_C", fmt(peakBatteryTemperature, 1))
+        meta("PathResistance_mOhm", fmt(pathMilliohms, 0))
+        meta("Throttled_s", String(format: "%.0f", throttledSeconds))
+        meta("EffectiveBattery_Wh", fmt(effectiveBatteryWh, 2))
+        meta("BatteryHealth_pct", fmt(batteryHealthPercent, 2))
+        meta("ChargeLimit_pct", "\(chargeLimitPercent)")
+        meta("ChargeLimitMapsTo100", chargeLimitMapsTo100 ? "true" : "false")
+        meta("UIDeviceBatteryLevel", uiDeviceBatteryLevel.map { String(format: "%.4f", $0) } ?? "")
+        meta("SampleCount", "\(samples.count)")
+
+        lines.append("")
+        lines.append("Offset_s,Elapsed,Percent,EstPercent,RawInput_W,RawCell_W,InputVoltage_V,PMUSysLoad_W,SplitState,DualPathEst_W,LevelRateEst_W,CalibGain_k,BatteryTemp_C,HottestTemp_C,Throttled")
+
+        for s in samples {
+            let row = [
+                String(format: "%.1f", s.offset),
+                escape(Formatting.duration(s.offset)),
+                "\(s.percent)",
+                fmt(s.estimatedPercent, 2),
+                fmt(s.inputWatts, 2),
+                fmt(s.batteryWatts, 2),
+                fmt(s.inputVoltage, 3),
+                fmt(s.pmuSystemLoadWatts, 2),
+                escape(s.splitPathState ?? ""),
+                fmt(s.dualPathInputWatts, 2),
+                fmt(s.levelRateInputWatts, 2),
+                fmt(s.calibrationGain, 2),
+                fmt(s.batteryTemperature, 1),
+                fmt(s.hottestTemperature, 1),
+                s.throttled ? "1" : "0",
+            ].joined(separator: ",")
+            lines.append(row)
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
