@@ -314,6 +314,8 @@ final class PowerMonitor {
     private var coulombPercent: Double?
     private var lastCoulombTickDate: Date?
     private var coulombAnchorPercent: Int?
+    private var coulombAnchorRealPercent: Double?
+    private var coulombIsFivePercentStepped = false
     private var coulombGain: Double = 1.0
     private var coulombGaugeCalibrated = false
     private var lastGainSplitState: SplitPathHardwareState = .unknown
@@ -553,9 +555,16 @@ final class PowerMonitor {
                                                 levelRateInputWatts: levelRateInputWatts,
                                                 estimatedPercent: estimatedBatteryPercent,
                                                 pmuSystemLoadWatts: snapshot.pmuSystemLoadWatts,
-                                                splitPathState: resolvedSplitState == .split
-                                                    ? "split(\(splitDetectionSource))"
-                                                    : resolvedSplitState.rawValue,
+                                                splitPathState: {
+                                                    if resolvedSplitState == .split {
+                                                        return "split(\(splitDetectionSource))"
+                                                    }
+                                                    if resolvedSplitState == .single,
+                                                       splitDetectionSource == "ohm-single" || splitDetectionSource == "pmu-low" {
+                                                        return "single(\(splitDetectionSource))"
+                                                    }
+                                                    return resolvedSplitState.rawValue
+                                                }(),
                                                 impedanceRatio: impedanceStatus.ratio,
                                                 calibrationGain: levelRateCalibrationGain,
                                                 percent: snapshot.percent ?? session.endPercent,
@@ -716,15 +725,7 @@ final class PowerMonitor {
             lastSplitPathHardwareState = .unknown
             lastSplitTransitionDate = nil
         } else {
-            let currentState: SplitPathHardwareState = {
-                if snapshot.splitPathHardwareState == .split || impedanceStatus.state == .split {
-                    return .split
-                }
-                if impedanceStatus.state == .single || snapshot.splitPathHardwareState == .single {
-                    return .single
-                }
-                return .unknown
-            }()
+            let currentState = resolveSplitPath(snapshot).state
             if currentState != .unknown {
                 if lastSplitPathHardwareState != .unknown && currentState != lastSplitPathHardwareState {
                     lastSplitTransitionDate = snapshot.date
@@ -803,14 +804,17 @@ final class PowerMonitor {
     }
 
     private func resolveSplitPath(_ snapshot: PowerSnapshot) -> (state: SplitPathHardwareState, source: String) {
-        if snapshot.splitPathHardwareState == .split {
-            return (.split, "pmu")
-        }
         if impedanceStatus.state == .split {
             return (.split, "ohm")
         }
         if impedanceStatus.state == .single {
             return (.single, "ohm-single")
+        }
+        if snapshot.splitPathHardwareState == .split {
+            if (snapshot.inputWatts ?? 0) >= 11.0 {
+                return (.split, "pmu")
+            }
+            return (.single, "pmu-low")
         }
         if snapshot.splitPathHardwareState == .single {
             if levelRateCheck?.verdict == .sensorsShort,
@@ -859,6 +863,8 @@ final class PowerMonitor {
             coulombPercent = nil
             lastCoulombTickDate = nil
             coulombAnchorPercent = nil
+            coulombAnchorRealPercent = nil
+            coulombIsFivePercentStepped = false
             coulombGaugeCalibrated = false
             lastGainSplitState = .unknown
             estimatedBatteryPercent = nil
@@ -879,15 +885,29 @@ final class PowerMonitor {
 
         if coulombAnchorPercent == nil {
             coulombAnchorPercent = snapshot.percent
-            coulombPercent = snapshot.percent.map(Double.init)
+            coulombAnchorRealPercent = snapshot.percent.map(Double.init)
+            coulombPercent = coulombAnchorRealPercent
             lastCoulombTickDate = snapshot.date
             coulombGain = (splitState == .split) ? 2.0 : 1.0
             coulombGaugeCalibrated = false
         }
 
         if percentJustChanged, let p = snapshot.percent {
+            let step = coulombAnchorPercent.map { p - $0 }
+            if step == 5 && p % 5 == 0 {
+                coulombIsFivePercentStepped = true
+            } else if step == 1 {
+                coulombIsFivePercentStepped = false
+            }
+            // iOS powerd rounds Current Capacity to the nearest 5% (e.g. 47.5% -> 50%).
+            // Anchoring an upward 5% step at `p - 2.5` removes the systematic +2.5% offset
+            // so `EstPercent` matches the 1%-resolution status bar.
+            let realAnchor: Double = (coulombIsFivePercentStepped && (step ?? 0) > 0 && p % 5 == 0 && p < 100)
+                ? (Double(p) - 2.5)
+                : Double(p)
             coulombAnchorPercent = p
-            coulombPercent = Double(p)
+            coulombAnchorRealPercent = realAnchor
+            coulombPercent = realAnchor
             let transitions = Array(percentLog.dropFirst())
             let transitionCutoff = lastSplitTransitionDate ?? .distantPast
             if transitions.count >= 2 {
@@ -946,9 +966,9 @@ final class PowerMonitor {
                 let dt = snapshot.date.timeIntervalSince(prevDate)
                 if dt > 0, dt <= 10, effectiveBatteryWattHours > 0 {
                     let deltaPct = (liveCellW * dt / 3600.0) / effectiveBatteryWattHours * 100.0
-                    let anchor = Double(coulombAnchorPercent ?? snapshot.percent ?? 0)
+                    let anchor = coulombAnchorRealPercent ?? Double(coulombAnchorPercent ?? snapshot.percent ?? 0)
                     let nextPct = (coulombPercent ?? anchor) + deltaPct
-                    coulombPercent = min(max(nextPct, anchor - 0.5), min(anchor + 4.95, 100.0))
+                    coulombPercent = min(max(nextPct, max(anchor - 0.5, 0.0)), min(anchor + 4.95, 100.0))
                 }
             }
             lastCoulombTickDate = snapshot.date
@@ -1029,9 +1049,9 @@ final class PowerMonitor {
             let dt = snapshot.date.timeIntervalSince(prevDate)
             if dt > 0, dt <= 10, effectiveBatteryWattHours > 0 {
                 let deltaPct = (cellW * dt / 3600.0) / effectiveBatteryWattHours * 100.0
-                let anchor = Double(coulombAnchorPercent ?? snapshot.percent ?? 0)
+                let anchor = coulombAnchorRealPercent ?? Double(coulombAnchorPercent ?? snapshot.percent ?? 0)
                 let nextPct = (coulombPercent ?? anchor) + deltaPct
-                coulombPercent = min(max(nextPct, anchor - 0.5), min(anchor + 4.95, 100.0))
+                coulombPercent = min(max(nextPct, max(anchor - 0.5, 0.0)), min(anchor + 4.95, 100.0))
             }
         }
         lastCoulombTickDate = snapshot.date

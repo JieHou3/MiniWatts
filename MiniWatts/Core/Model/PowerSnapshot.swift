@@ -655,7 +655,7 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
         if !forceActive && splitPathHardwareState == .single { return nil }
         guard forceActive || isPMUSplitPathLikely,
               isCharging,
-              let rawIn = inputWatts, rawIn > 2.0,
+              let rawIn = inputWatts, rawIn >= 10.0,
               let rawCell = batteryWatts, rawCell > 0 else { return nil }
         if let current = usbInputCurrent,
            let contract = adapterCurrentMilliamps, contract > 0,

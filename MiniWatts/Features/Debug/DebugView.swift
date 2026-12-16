@@ -363,7 +363,9 @@ struct DebugView: View {
         let gainText = monitor.levelRateCalibrationGain.map { String(format: "%.2f", $0) } ?? "—"
         let ohm = monitor.impedanceStatus
         let v0Text = ohm.baselineVolts.map { String(format: "%.3f V", $0) } ?? "—"
-        let rBaseText = ohm.baselineMilliohms.map { String(format: "%.0f mΩ (n=%d)", $0, ohm.baselineSamples) } ?? "unfit (n=\(ohm.baselineSamples))"
+        let rBaseText = ohm.baselineMilliohms.map {
+            String(format: "%.0f mΩ (%@, n=%d)", $0, ohm.baselineFromDual ? "dual" : "single", ohm.baselineSamples)
+        } ?? "unfit (n=\(ohm.baselineSamples))"
         let rAppText = ohm.apparentMilliohms.map { String(format: "%.0f mΩ", $0) } ?? "—"
         let ratioText = ohm.ratio.map { String(format: "%.2f×", $0) } ?? "—"
         powerLines.append("Ohm baseline: V0=\(v0Text), R_base=\(rBaseText), R_app=\(rAppText), ratio=\(ratioText) -> \(monitor.resolvedSplitState.rawValue) (source=\(monitor.splitDetectionSource))")

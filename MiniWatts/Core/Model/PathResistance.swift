@@ -204,6 +204,7 @@ nonisolated struct ImpedanceSplitStatus: Hashable, Sendable {
     let apparentMilliohms: Double?
     let ratio: Double?
     let baselineSamples: Int
+    let baselineFromDual: Bool
 
     static let empty = ImpedanceSplitStatus(
         state: .unknown,
@@ -211,35 +212,43 @@ nonisolated struct ImpedanceSplitStatus: Hashable, Sendable {
         baselineMilliohms: nil,
         apparentMilliohms: nil,
         ratio: nil,
-        baselineSamples: 0
+        baselineSamples: 0,
+        baselineFromDual: false
     )
 }
 
-/// Detects split-path charging within ~1–2 seconds using Ohm's Law (`R_app / R_base`),
-/// even when `PMUConfiguration` stays at `3000 mA` (as observed on 15 V PD chargers).
+/// Detects split-path charging and dual-to-single transitions within ~1–2 seconds using
+/// Ohm's Law (`R_app / R_base`), even when `PMUConfiguration` stays at `3000 mA` (as
+/// observed on 15 V PD) or lazily stays stuck at `1500 mA` after returning to single-path
+/// (as observed on 18 V AVS).
 ///
-/// During the initial single-path ramp (`0 → ~2 A`), port voltage drops linearly as
-/// `V = V0 - R_base * I`. Once the secondary charging path opens while `IQ0u` is halved,
-/// `IQ0u` drops sharply even as total cable current keeps pulling `VQ0u` down, doubling
-/// the apparent resistance `(V0 - VQ0u) / IQ0u` to `~2 × R_base`. When split charging
-/// exits later back to single path, `R_app / R_base` immediately collapses back to `~1×`.
+/// Either a single-path ramp (`V = V0 - R_base * I`) or a dual-path taper (`V = V0 - 2*R_base * I`)
+/// yields the wire resistance `R_base`. On dual-path entry, `IQ0u` drops while `VQ0u` falls and
+/// `R_app / R_base` doubles (`~2×`); on dual-path exit back to single-path, `IQ0u` jumps while
+/// `VQ0u` rises and `R_app / R_base` collapses back to `~1×`.
 nonisolated final class ImpedanceSplitDetector {
-    private var samples: [(current: Double, voltage: Double)] = []
+    private var singleSamples: [(current: Double, voltage: Double)] = []
+    private var dualBuckets: [Int: (current: Double, voltage: Double)] = [:]
     private var lastContractMillivolts: Int?
     private var baselineOhms: Double?
     private var baselineV0Offset: Double?
-    private var lastPoint: (current: Double, voltage: Double)?
+    private var baselineFromDual = false
+    private var lastSteadySingle: (current: Double, voltage: Double, date: Date)?
+    private var lastSteadyDual: (current: Double, voltage: Double, date: Date)?
     private var activeState: SplitPathHardwareState = .unknown
     private var consecutiveSplitTicks = 0
     private var consecutiveSingleTicks = 0
     private var baselineFrozen = false
 
     func reset() {
-        samples.removeAll()
+        singleSamples.removeAll()
+        dualBuckets.removeAll()
         lastContractMillivolts = nil
         baselineOhms = nil
         baselineV0Offset = nil
-        lastPoint = nil
+        baselineFromDual = false
+        lastSteadySingle = nil
+        lastSteadyDual = nil
         activeState = .unknown
         consecutiveSplitTicks = 0
         consecutiveSingleTicks = 0
@@ -262,26 +271,51 @@ nonisolated final class ImpedanceSplitDetector {
             if abs(contractMv - prevMv) >= 3_000 {
                 baselineOhms = nil
                 baselineV0Offset = nil
+                baselineFromDual = false
                 activeState = .unknown
                 consecutiveSplitTicks = 0
                 consecutiveSingleTicks = 0
                 baselineFrozen = false
             }
-            samples.removeAll()
-            lastPoint = nil
+            singleSamples.removeAll()
+            dualBuckets.removeAll()
+            lastSteadySingle = nil
+            lastSteadyDual = nil
         }
         lastContractMillivolts = contractMv
 
+        let rawIn = vq * iq
         let contractA = snapshot.adapterCurrentMilliamps.map { Double($0) / 1000.0 }
         let guaranteedSingleByCurrent = (contractA != nil && iq > contractA! * 0.58)
         let isPMUSplit = (snapshot.splitPathHardwareState == .split)
 
-        // Freeze single-path regression on the telltale split-onset signature:
-        // port current drops sharply while port voltage ALSO falls (total wire current rose).
-        if let prev = lastPoint, !guaranteedSingleByCurrent,
-           (iq - prev.current) <= -0.25,
-           (vq - prev.voltage) <= -0.025 {
-            baselineFrozen = true
+        // Freeze single-path regression on the telltale split-onset signature, bridging short
+        // 1–3 s dropout notches: port current drops sharply while port voltage ALSO falls.
+        if let prev = lastSteadySingle, !guaranteedSingleByCurrent {
+            let dt = snapshot.date.timeIntervalSince(prev.date)
+            if dt > 0, dt <= 25,
+               (iq - prev.current) <= -0.25,
+               (vq - prev.voltage) <= -0.025 {
+                baselineFrozen = true
+            }
+        }
+
+        // Mirror-image dual-to-single exit signature, bridging dropout notches:
+        // Q0 port current jumps UP while port voltage ALSO rises (total wire current dropped).
+        var exitTriggered = false
+        if let prev = lastSteadyDual, (activeState == .split || isPMUSplit) {
+            let dt = snapshot.date.timeIntervalSince(prev.date)
+            if dt > 0, dt <= 25,
+               (iq - prev.current) >= 0.25,
+               (vq - prev.voltage) >= 0.020 {
+                activeState = .single
+                consecutiveSingleTicks = 2
+                consecutiveSplitTicks = 0
+                exitTriggered = true
+                if baselineOhms == nil || baselineFromDual {
+                    singleSamples.removeAll()
+                }
+            }
         }
 
         var apparentMilliohms: Double?
@@ -293,7 +327,7 @@ nonisolated final class ImpedanceSplitDetector {
                 activeState = .single
                 consecutiveSplitTicks = 0
                 consecutiveSingleTicks = 2
-            } else if iq >= 0.35, (v0 - vq) > 0.03 {
+            } else if iq >= 0.30, (v0 - vq) > 0.03 {
                 let rApp = (v0 - vq) / iq
                 let ratio = rApp / rBase
                 apparentMilliohms = rApp * 1000.0
@@ -307,6 +341,10 @@ nonisolated final class ImpedanceSplitDetector {
                     consecutiveSplitTicks += 1
                     consecutiveSingleTicks = 0
                     if consecutiveSplitTicks >= 2 { activeState = .split }
+                } else if ratio <= 1.15 {
+                    activeState = .single
+                    consecutiveSingleTicks = 2
+                    consecutiveSplitTicks = 0
                 } else if ratio <= 1.32 {
                     consecutiveSingleTicks += 1
                     consecutiveSplitTicks = 0
@@ -319,25 +357,62 @@ nonisolated final class ImpedanceSplitDetector {
             consecutiveSingleTicks = 2
         }
 
-        let canFeedBaseline = !isPMUSplit && (
-            guaranteedSingleByCurrent || (!baselineFrozen && (liveRatio == nil || liveRatio! < 1.42))
-        )
-        if canFeedBaseline {
-            let shouldAppend = samples.count < 8
-                || samples.last.map { abs($0.current - iq) >= 0.05 } ?? true
+        let canFeedSingle = (!isPMUSplit || activeState == .single)
+            && (guaranteedSingleByCurrent || activeState == .single || (!baselineFrozen && (liveRatio == nil || liveRatio! < 1.42)))
+            && iq >= 0.25
+        if canFeedSingle {
+            let shouldAppend = singleSamples.count < 8
+                || singleSamples.last.map { abs($0.current - iq) >= 0.05 } ?? true
             if shouldAppend {
-                samples.append((iq, vq))
-                if samples.count > 40 {
-                    samples.removeFirst(samples.count - 40)
+                singleSamples.append((iq, vq))
+                if singleSamples.count > 40 {
+                    singleSamples.removeFirst(singleSamples.count - 40)
                 }
-                if let fitted = fitOLS(contractV: contractV) {
+                if let fitted = fitOLS(points: singleSamples,
+                                       contractV: contractV,
+                                       rRange: 0.04...0.85,
+                                       minCount: 4,
+                                       minSpread: 0.40,
+                                       minRSquared: 0.88) {
                     baselineOhms = fitted.rOhms
                     baselineV0Offset = fitted.v0 - contractV
+                    baselineFromDual = false
                 }
             }
         }
 
-        lastPoint = (iq, vq)
+        // Fit dual-path taper V = V0 - 2*R_base*I bucketed by 0.05 A when PMU split is active
+        // (ignoring low-power thermal throttles where Q1 is off and post-exit single-path points).
+        let canFeedDual = isPMUSplit
+            && !exitTriggered
+            && activeState != .single
+            && !guaranteedSingleByCurrent
+            && rawIn >= 11.0
+            && (liveRatio == nil || liveRatio! >= 1.40)
+            && (baselineOhms == nil || baselineFromDual)
+        if canFeedDual {
+            let bucket = Int((iq / 0.05).rounded())
+            dualBuckets[bucket] = (iq, vq)
+            if let fitted = fitOLS(points: Array(dualBuckets.values),
+                                   contractV: contractV,
+                                   rRange: 0.08...1.70,
+                                   minCount: 6,
+                                   minSpread: 0.35,
+                                   minRSquared: 0.85) {
+                baselineOhms = fitted.rOhms / 2.0
+                baselineV0Offset = fitted.v0 - contractV
+                baselineFromDual = true
+            }
+        }
+
+        if rawIn >= 11.0 {
+            if activeState == .split || (isPMUSplit && activeState != .single) {
+                lastSteadyDual = (iq, vq, snapshot.date)
+            } else if activeState == .single || (!isPMUSplit && !baselineFrozen) {
+                lastSteadySingle = (iq, vq, snapshot.date)
+            }
+        }
+
         return currentStatus(contractVolts: contractV, apparentMilliohms: apparentMilliohms, ratio: liveRatio)
     }
 
@@ -351,22 +426,28 @@ nonisolated final class ImpedanceSplitDetector {
             baselineMilliohms: baselineOhms.map { $0 * 1000.0 },
             apparentMilliohms: apparentMilliohms,
             ratio: ratio,
-            baselineSamples: samples.count
+            baselineSamples: baselineFromDual ? dualBuckets.count : singleSamples.count,
+            baselineFromDual: baselineFromDual
         )
     }
 
-    private func fitOLS(contractV: Double) -> (v0: Double, rOhms: Double)? {
-        guard samples.count >= 4 else { return nil }
-        let currents = samples.map(\.current)
+    private func fitOLS(points: [(current: Double, voltage: Double)],
+                        contractV: Double,
+                        rRange: ClosedRange<Double>,
+                        minCount: Int,
+                        minSpread: Double,
+                        minRSquared: Double) -> (v0: Double, rOhms: Double)? {
+        guard points.count >= minCount else { return nil }
+        let currents = points.map(\.current)
         guard let minI = currents.min(), let maxI = currents.max(),
-              (maxI - minI) >= 0.40 else { return nil }
+              (maxI - minI) >= minSpread else { return nil }
 
-        let n = Double(samples.count)
-        let sumI = samples.reduce(0.0) { $0 + $1.current }
-        let sumV = samples.reduce(0.0) { $0 + $1.voltage }
-        let sumII = samples.reduce(0.0) { $0 + $1.current * $1.current }
-        let sumIV = samples.reduce(0.0) { $0 + $1.current * $1.voltage }
-        let sumVV = samples.reduce(0.0) { $0 + $1.voltage * $1.voltage }
+        let n = Double(points.count)
+        let sumI = points.reduce(0.0) { $0 + $1.current }
+        let sumV = points.reduce(0.0) { $0 + $1.voltage }
+        let sumII = points.reduce(0.0) { $0 + $1.current * $1.current }
+        let sumIV = points.reduce(0.0) { $0 + $1.current * $1.voltage }
+        let sumVV = points.reduce(0.0) { $0 + $1.voltage * $1.voltage }
 
         let denom = n * sumII - sumI * sumI
         guard denom > 0 else { return nil }
@@ -374,12 +455,12 @@ nonisolated final class ImpedanceSplitDetector {
         let intercept = (sumV - slope * sumI) / n
         let rOhms = -slope
 
-        guard (0.04...0.85).contains(rOhms),
+        guard rRange.contains(rOhms),
               abs(intercept - contractV) <= 1.5 else { return nil }
 
         let varianceV = sumVV - sumV * sumV / n
         let rSquared = varianceV > 0 ? (slope * (sumIV - sumI * sumV / n)) / varianceV : 0
-        guard rSquared >= 0.88 else { return nil }
+        guard rSquared >= minRSquared else { return nil }
 
         return (intercept, rOhms)
     }

@@ -325,9 +325,9 @@ struct DashboardView: View {
             if let cellW = monitor.levelRateBatteryWatts {
                 if let estPct = monitor.estimatedBatteryPercent {
                     if let gain = monitor.levelRateCalibrationGain {
-                        return Text(verbatim: String(format: "%.2f%% · k=%.2f", estPct, gain))
+                        return Text(verbatim: String(format: "≈%.1f%% · k=%.2f", estPct, gain))
                     }
-                    return Text(verbatim: String(format: "%.2f%% · cell %.1f W", estPct, cellW))
+                    return Text(verbatim: String(format: "≈%.1f%% · cell %.1f W", estPct, cellW))
                 }
                 return Text(verbatim: String(format: "cell %.1f W", cellW))
             }
