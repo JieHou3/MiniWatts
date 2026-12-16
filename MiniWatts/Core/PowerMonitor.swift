@@ -473,7 +473,7 @@ final class PowerMonitor {
         let sample = LiveSample(date: snapshot.date,
                                 inputWatts: snapshot.inputWatts,
                                 batteryWatts: snapshot.batteryWatts,
-                                dualPathInputWatts: dualPathEstimate?.inputWatts,
+                                dualPathInputWatts: resolvedDualPathInputWatts,
                                 levelRateInputWatts: levelRateInputWatts,
                                 hottestTemperature: snapshot.hottestSensor?.value)
         live.append(sample)
@@ -551,7 +551,7 @@ final class PowerMonitor {
                                                 inputWatts: snapshot.inputWatts,
                                                 batteryWatts: snapshot.batteryWatts,
                                                 inputVoltage: inputVoltage,
-                                                dualPathInputWatts: dualPathEstimate?.inputWatts,
+                                                dualPathInputWatts: resolvedDualPathInputWatts,
                                                 levelRateInputWatts: levelRateInputWatts,
                                                 estimatedPercent: estimatedBatteryPercent,
                                                 pmuSystemLoadWatts: snapshot.pmuSystemLoadWatts,
@@ -799,7 +799,15 @@ final class PowerMonitor {
         chargeForecast = snapshot.isCharging
             ? ChargeForecast(levelChanges: transitions.map { ($0.date, $0.percent) })
             : nil
-        updateLevelRateCheck(levelWatts: estimate, from: first, to: last, charging: snapshot.isCharging)
+        let transitionCutoff = lastSplitTransitionDate ?? .distantPast
+        let postTransition = transitions.filter { $0.date >= transitionCutoff }
+        if postTransition.count >= 2, let cFirst = postTransition.first, let cLast = postTransition.last {
+            let cHours = cLast.date.timeIntervalSince(cFirst.date) / 3600
+            if cHours > 0 {
+                let cWatts = Double(cLast.percent - cFirst.percent) / 100 * effectiveBatteryWattHours / cHours
+                updateLevelRateCheck(levelWatts: cWatts, from: cFirst, to: cLast, charging: snapshot.isCharging)
+            }
+        }
         return percentJustChanged
     }
 
@@ -910,10 +918,10 @@ final class PowerMonitor {
             coulombPercent = realAnchor
             let transitions = Array(percentLog.dropFirst())
             let transitionCutoff = lastSplitTransitionDate ?? .distantPast
-            if transitions.count >= 2 {
-                let window = Array(transitions.suffix(3))
-                if let first = window.first, let last = window.last,
-                   first.date >= transitionCutoff {
+            let postTransition = transitions.filter { $0.date >= transitionCutoff }
+            if postTransition.count >= 2 {
+                let window = Array(postTransition.suffix(3))
+                if let first = window.first, let last = window.last {
                     let span = last.date.timeIntervalSince(first.date)
                     let rise = last.percent - first.percent
                     let sensorWh = last.cellWattHours - first.cellWattHours
@@ -1108,6 +1116,14 @@ final class PowerMonitor {
     }
 
     // MARK: Headline
+
+    /// Resolved input power from the Dual-path + SoC model: doubled estimate during
+    /// split-path charging, or live 1× port power when confirmed single-path.
+    var resolvedDualPathInputWatts: Double? {
+        if let est = dualPathEstimate { return est.inputWatts }
+        if resolvedSplitState == .single { return snapshot.inputWatts }
+        return nil
+    }
 
     /// Input power matching the user's selected `powerDisplayMode`, falling back to
     /// raw readings when an estimator is inactive or unavailable.

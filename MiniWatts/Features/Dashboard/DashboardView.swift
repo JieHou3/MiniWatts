@@ -352,7 +352,7 @@ struct DashboardView: View {
                            value: snapshot.inputWatts.map(Formatting.watts) ?? "—",
                            unit: "W", tint: .mwMuted, size: 19)
                     Metric(caption: "Dual-path",
-                           value: monitor.dualPathEstimate.map { Formatting.watts($0.inputWatts) } ?? "—",
+                           value: monitor.resolvedDualPathInputWatts.map(Formatting.watts) ?? "—",
                            unit: "W", tint: .mwAccent,
                            footnote: dualFootnote,
                            size: 19)
