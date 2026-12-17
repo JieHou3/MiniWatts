@@ -177,6 +177,8 @@ nonisolated struct ChargeSession: Codable, Identifiable, Hashable {
         meta("GainedPercent", "\(gainedPercent)")
         meta("Delivered_Wh", fmt(totals.measuredInputWattHours, 3))
         meta("Stored_Wh", fmt(totals.batteryWattHours, 3))
+        meta("RawDelivered_Wh", fmt(totals.measuredRawInputWattHours, 3))
+        meta("RawStored_Wh", fmt(totals.rawBatteryWattHours, 3))
         meta("CellShare_pct", fmt(totals.chargePathEfficiencyPercent, 1))
         meta("PeakInput_W", fmt(peakInputWatts, 2))
         meta("PeakCell_W", fmt(peakBatteryWatts, 2))

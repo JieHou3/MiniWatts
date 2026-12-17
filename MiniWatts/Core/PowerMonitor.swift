@@ -351,7 +351,7 @@ final class PowerMonitor {
         showVoltageCurve = defaults.object(forKey: Self.showVoltageCurveKey) as? Bool ?? true
         showBatteryLevelCurve = defaults.object(forKey: Self.showBatteryLevelCurveKey) as? Bool ?? true
         powerDisplayMode = defaults.string(forKey: Self.powerDisplayModeKey)
-            .flatMap(PowerDisplayMode.init(rawValue:)) ?? .raw
+            .flatMap(PowerDisplayMode.init(rawValue:)) ?? .dualPath
         let storedHealth = defaults.double(forKey: Self.batteryHealthPercentKey)
         batteryHealthPercent = (50.0...120.0).contains(storedHealth) ? storedHealth : 100.0
         let storedLimit = defaults.object(forKey: Self.chargeLimitPercentKey) as? Int ?? 100
@@ -498,7 +498,7 @@ final class PowerMonitor {
             if currentSession == nil {
                 openSession(snapshot)
             }
-            energy.add(snapshot)
+            energy.add(snapshot, dualPathEstimate: dualPathEstimate)
             sessionTotals = energy.totals
             recordSample(snapshot)
         } else {
@@ -527,8 +527,10 @@ final class PowerMonitor {
 
         session.endPercent = snapshot.percent ?? session.endPercent
         session.totals = energy.totals
-        session.peakInputWatts = max(session.peakInputWatts, snapshot.inputWatts ?? 0)
-        session.peakBatteryWatts = max(session.peakBatteryWatts, snapshot.batteryWatts ?? 0)
+        let effectiveInWatts = dualPathEstimate?.inputWatts ?? snapshot.inputWatts ?? 0
+        let effectiveCellWatts = dualPathEstimate?.batteryWatts ?? snapshot.batteryWatts ?? 0
+        session.peakInputWatts = max(session.peakInputWatts, effectiveInWatts)
+        session.peakBatteryWatts = max(session.peakBatteryWatts, effectiveCellWatts)
         if let temperature = snapshot.batteryTemperature {
             session.peakBatteryTemperature = max(session.peakBatteryTemperature ?? temperature, temperature)
         }
@@ -898,8 +900,15 @@ final class PowerMonitor {
 
         if splitState != .unknown {
             if lastGainSplitState != .unknown && splitState != lastGainSplitState {
-                coulombGain = (splitState == .split) ? 2.0 : 1.0
-                coulombGaugeCalibrated = false
+                if coulombGaugeCalibrated {
+                    // Preserve calibrated coulomb continuity across 2x <-> 1x transitions
+                    // by rescaling the proven cell gain rather than blanking out for minutes.
+                    coulombGain = (splitState == .split)
+                        ? min(max(coulombGain * 2.0, 1.65), 2.15)
+                        : min(max(coulombGain / 2.0, 0.85), 1.15)
+                } else {
+                    coulombGain = (splitState == .split) ? 2.0 : 1.0
+                }
             }
             lastGainSplitState = splitState
         }
@@ -962,8 +971,9 @@ final class PowerMonitor {
 
         if let rawCell = snapshot.batteryWatts, rawCell > 0 {
             if splitState == .single && coulombGain > 1.35 {
-                coulombGain = 1.0
-                coulombGaugeCalibrated = false
+                coulombGain = coulombGaugeCalibrated
+                    ? min(max(coulombGain / 2.0, 0.85), 1.15)
+                    : 1.0
             }
 
             guard coulombGaugeCalibrated else {
@@ -986,9 +996,16 @@ final class PowerMonitor {
                 let idleOverhead = rawIn * (1.0 - efficiency)
                 let burstSys = max(liveOverhead - idleOverhead, 0)
                 if coulombGain > 1.25 {
-                    // Dual-path: Q0 absorbs the CPU/GPU/display app-switch burst; Q1 keeps
-                    // delivering un-bursted cell power (~rawCell + burstSys) at buck efficiency.
-                    let q1CellW = (coulombGain - 1.0) * (rawCell + burstSys)
+                    let isCurrentPinned: Bool = {
+                        guard let current = snapshot.usbInputCurrent,
+                              let contract = snapshot.adapterCurrentMilliamps, contract > 0 else { return true }
+                        return current >= Double(contract) / 1000.0 * 0.48
+                    }()
+                    // When current is pinned (CC plateau), Q0's drop is purely a CPU/GPU burst
+                    // so Q1 keeps charging steadily (~rawCell + burstSys). During un-pinned taper,
+                    // a CPU burst pushes Q0 up while Q1 follows rawCell instead of doubling the spike.
+                    let q1BaseCell = isCurrentPinned ? (rawCell + burstSys) : rawCell
+                    let q1CellW = (coulombGain - 1.0) * q1BaseCell
                     liveCellW = rawCell + q1CellW
                     let q1Eff = min(max(efficiency + 0.05, 0.88), 0.94)
                     liveInW = rawIn + q1CellW / q1Eff

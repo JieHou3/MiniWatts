@@ -31,6 +31,10 @@ nonisolated struct EnergyTotals: Codable, Hashable {
     /// once allowed — so efficiency and the remainder are taken from this pair.
     var pairedInputWattHours: Double = 0
     var pairedBatteryWattHours: Double = 0
+    /// Uncompensated single-path raw sensor integrals, preserved for diagnostics alongside
+    /// dual-path-corrected `inputWattHours` and `batteryWattHours`.
+    var rawInputWattHours: Double = 0
+    var rawBatteryWattHours: Double = 0
 
     private enum CodingKeys: String, CodingKey {
         case inputWattHours
@@ -42,6 +46,8 @@ nonisolated struct EnergyTotals: Codable, Hashable {
         case batteryCurrentMeasuredSeconds
         case pairedInputWattHours
         case pairedBatteryWattHours
+        case rawInputWattHours
+        case rawBatteryWattHours
     }
 
     init() {}
@@ -68,6 +74,8 @@ nonisolated struct EnergyTotals: Codable, Hashable {
             ?? (hadBoth ? inputWattHours : 0)
         pairedBatteryWattHours = try values.decodeIfPresent(Double.self, forKey: .pairedBatteryWattHours)
             ?? (hadBoth ? batteryWattHours : 0)
+        rawInputWattHours = try values.decodeIfPresent(Double.self, forKey: .rawInputWattHours) ?? inputWattHours
+        rawBatteryWattHours = try values.decodeIfPresent(Double.self, forKey: .rawBatteryWattHours) ?? batteryWattHours
     }
 
     func encode(to encoder: Encoder) throws {
@@ -81,6 +89,12 @@ nonisolated struct EnergyTotals: Codable, Hashable {
         try values.encode(batteryCurrentMeasuredSeconds, forKey: .batteryCurrentMeasuredSeconds)
         try values.encode(pairedInputWattHours, forKey: .pairedInputWattHours)
         try values.encode(pairedBatteryWattHours, forKey: .pairedBatteryWattHours)
+        try values.encode(rawInputWattHours, forKey: .rawInputWattHours)
+        try values.encode(rawBatteryWattHours, forKey: .rawBatteryWattHours)
+    }
+
+    var measuredRawInputWattHours: Double? {
+        rawInputWattHours > 0.001 ? rawInputWattHours : nil
     }
 
     /// Delivered energy, or nil when none could be measured.
@@ -128,6 +142,8 @@ nonisolated final class EnergyAccumulator {
         let inputWatts: Double?
         let batteryWatts: Double?
         let batteryAmps: Double?
+        let rawInputWatts: Double?
+        let rawBatteryWatts: Double?
     }
 
     /// Longest gap that still counts as continuous measurement.
@@ -141,11 +157,19 @@ nonisolated final class EnergyAccumulator {
         previous = nil
     }
 
-    func add(_ snapshot: PowerSnapshot) {
+    func add(_ snapshot: PowerSnapshot, dualPathEstimate: DualPathPowerEstimate? = nil) {
+        let effectiveIn = dualPathEstimate?.inputWatts ?? snapshot.inputWatts
+        let effectiveCell = (dualPathEstimate?.batteryWatts ?? snapshot.batteryWatts).map { max($0, 0) }
+        let effectiveAmps = snapshot.batteryCurrent.map { amps -> Double in
+            let positive = max(amps, 0)
+            return dualPathEstimate != nil ? positive * 2.0 : positive
+        }
         let sample = Sample(date: snapshot.date,
-                            inputWatts: snapshot.inputWatts,
-                            batteryWatts: snapshot.batteryWatts.map { max($0, 0) },
-                            batteryAmps: snapshot.batteryCurrent.map { max($0, 0) })
+                            inputWatts: effectiveIn,
+                            batteryWatts: effectiveCell,
+                            batteryAmps: effectiveAmps,
+                            rawInputWatts: snapshot.inputWatts,
+                            rawBatteryWatts: snapshot.batteryWatts.map { max($0, 0) })
         defer { previous = sample }
         guard let previous else { return }
 
@@ -169,6 +193,12 @@ nonisolated final class EnergyAccumulator {
            let previousBattery = previous.batteryWatts, let battery = sample.batteryWatts {
             totals.pairedInputWattHours += (previousInput + input) / 2 * hours
             totals.pairedBatteryWattHours += (previousBattery + battery) / 2 * hours
+        }
+        if let previousRawIn = previous.rawInputWatts, let rawIn = sample.rawInputWatts {
+            totals.rawInputWattHours += (previousRawIn + rawIn) / 2 * hours
+        }
+        if let previousRawCell = previous.rawBatteryWatts, let rawCell = sample.rawBatteryWatts {
+            totals.rawBatteryWattHours += (previousRawCell + rawCell) / 2 * hours
         }
         // Every watched interval, whichever rails answered in it. History sets
         // this against the session's length to say how much of the charge the app

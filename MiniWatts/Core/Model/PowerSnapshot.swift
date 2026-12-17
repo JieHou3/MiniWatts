@@ -664,8 +664,13 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
             return nil
         }
 
+        let isCurrentPinned: Bool = {
+            guard let current = usbInputCurrent,
+                  let contract = adapterCurrentMilliamps, contract > 0 else { return true }
+            return current >= Double(contract) / 1000.0 * 0.48
+        }()
+
         let overhead = max(rawIn - rawCell, 0)
-        let estCell = rawCell * 2
         let sys: Double
         let measured: Bool
         if let pmuSys = pmuSystemLoadWatts, pmuSys > 0 {
@@ -675,7 +680,25 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
             sys = min(max(rawIn - rawCell / 0.93, 0), overhead, 12.0)
             measured = false
         }
-        let estIn = max(rawIn * 2 - sys, estCell)
+
+        let estCell: Double
+        let estIn: Double
+        if rawCell < rawIn * 0.72 {
+            if isCurrentPinned {
+                // Q0 current is pinned at half contract while a CPU burst drops Q0's
+                // cell portion; Q1 continues delivering the un-bursted half into cell.
+                estCell = rawCell + max(rawIn - sys, rawCell) * 0.92
+                estIn = max(rawIn * 2 - sys, estCell)
+            } else {
+                // Mid-taper un-pinned CPU burst on Q0: add Q1's actual mirrored charge
+                // rail onto Q0's live draw rather than doubling the CPU spike.
+                estCell = rawCell * 2
+                estIn = max(rawIn + rawCell / 0.92, estCell)
+            }
+        } else {
+            estCell = rawCell * 2
+            estIn = max(rawIn * 2 - sys, estCell)
+        }
         let maxContract = max(adapterCeilingWatts ?? 0, adapterRatedWatts ?? 0, negotiatedProfile?.watts ?? 0)
         if maxContract > 0, estIn > maxContract * 1.05 {
             return nil

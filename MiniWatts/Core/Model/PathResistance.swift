@@ -333,7 +333,18 @@ nonisolated final class ImpedanceSplitDetector {
                 apparentMilliohms = rApp * 1000.0
                 liveRatio = ratio
 
-                if ratio >= 1.65 {
+                let exitCurrentJumpWithNormalRatio: Bool = {
+                    guard activeState == .split || isPMUSplit,
+                          let prev = lastSteadyDual else { return false }
+                    let dt = snapshot.date.timeIntervalSince(prev.date)
+                    return dt > 0 && dt <= 25 && (iq - prev.current) >= 0.25 && ratio <= 1.38
+                }()
+
+                if ratio <= 1.30 || exitCurrentJumpWithNormalRatio {
+                    activeState = .single
+                    consecutiveSingleTicks = 2
+                    consecutiveSplitTicks = 0
+                } else if ratio >= 1.65 {
                     activeState = .split
                     consecutiveSplitTicks = 2
                     consecutiveSingleTicks = 0
@@ -341,11 +352,7 @@ nonisolated final class ImpedanceSplitDetector {
                     consecutiveSplitTicks += 1
                     consecutiveSingleTicks = 0
                     if consecutiveSplitTicks >= 2 { activeState = .split }
-                } else if ratio <= 1.15 {
-                    activeState = .single
-                    consecutiveSingleTicks = 2
-                    consecutiveSplitTicks = 0
-                } else if ratio <= 1.32 {
+                } else if ratio <= 1.36 {
                     consecutiveSingleTicks += 1
                     consecutiveSplitTicks = 0
                     if consecutiveSingleTicks >= 2 { activeState = .single }
