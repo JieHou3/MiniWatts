@@ -7,6 +7,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var liveActivity = ChargeActivityController()
     @State private var widgets = WidgetPublisher()
+    @State private var backgroundKeepAlive = BackgroundKeepAlive()
 
     var body: some View {
         TabView {
@@ -34,41 +35,71 @@ struct RootView: View {
         }
         .task {
             UIDevice.current.isBatteryMonitoringEnabled = true
+            floatingMeter.shouldDeactivateAudioSession = { [backgroundKeepAlive] in
+                !backgroundKeepAlive.isActive
+            }
             // Every glance is fed from the tick rather than from `onChange`: SwiftUI
             // stops updating views once the app is off screen, and off screen is
-            // exactly where the floating meter earns its keep. Each consumer
-            // throttles itself; this only hands over the reading.
-            monitor.onTick = { [liveActivity, widgets, floatingMeter] snapshot in
+            // exactly where the floating meter and background recorder earn their keep.
+            monitor.onTick = { [liveActivity, widgets, floatingMeter, backgroundKeepAlive] snapshot in
                 monitor.updateUIDeviceBatteryLevel(UIDevice.current.batteryLevel)
-                let reading = ChargeReading(snapshot)
+                backgroundKeepAlive.sync(enabled: monitor.keepRecordingInBackground,
+                                         externalConnected: snapshot.externalConnected,
+                                         floatingMeterRunning: floatingMeter.isRunning)
+                let overrideWatts: Double? = monitor.isShowingEstimatedPower ? monitor.displayedInputWatts : nil
+                let reading = ChargeReading(snapshot, overrideInputWatts: overrideWatts)
                 floatingMeter.render(snapshot: snapshot,
                                      thermalState: monitor.thermal.state,
-                                     temperatureUnit: monitor.temperatureUnit)
+                                     temperatureUnit: monitor.temperatureUnit,
+                                     overrideInputWatts: overrideWatts)
                 liveActivity.sync(snapshot,
                                   selectedMetric: monitor.liveActivityMetric,
                                   temperatureUnit: monitor.temperatureUnit,
                                   enabled: monitor.showsLiveActivityWhileCharging,
-                                  isForeground: UIApplication.shared.applicationState == .active)
+                                  isForeground: UIApplication.shared.applicationState == .active,
+                                  overrideInputWatts: overrideWatts)
                 widgets.publish(reading, lastSession: monitor.sessions.first)
+                // Stop the tick automatically once unplugged while running in the background.
+                if UIApplication.shared.applicationState == .background
+                    && !snapshot.externalConnected
+                    && !floatingMeter.isRunning {
+                    monitor.pause()
+                }
             }
+        }
+        .onChange(of: monitor.keepRecordingInBackground) {
+            backgroundKeepAlive.sync(enabled: monitor.keepRecordingInBackground,
+                                     externalConnected: monitor.snapshot.externalConnected,
+                                     floatingMeterRunning: floatingMeter.isRunning)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active:
+                backgroundKeepAlive.endShortGrace()
                 monitor.start()
+                backgroundKeepAlive.sync(enabled: monitor.keepRecordingInBackground,
+                                         externalConnected: monitor.snapshot.externalConnected,
+                                         floatingMeterRunning: floatingMeter.isRunning)
             case .background:
-                // Sensor reads are pointless while suspended, so the tick stops —
-                // but an open charge session stays open. It ends when the charger
-                // comes out, not when the app goes off screen.
-                //
-                // Unless the floating meter is up: PiP keeps the process running, so
-                // the sensors can still be read, the window keeps a live number on
-                // screen and the charge is recorded through a locked screen.
-                if !floatingMeter.isRunning {
-                    monitor.pause()
+                backgroundKeepAlive.sync(enabled: monitor.keepRecordingInBackground,
+                                         externalConnected: monitor.snapshot.externalConnected,
+                                         floatingMeterRunning: floatingMeter.isRunning)
+                // Keep ticking continuously when silent audio keep-alive or PiP is running;
+                // otherwise grant a short background grace task while plugged in so brief app
+                // switches do not fracture a live charge session.
+                if !floatingMeter.isRunning && !backgroundKeepAlive.isActive {
+                    if monitor.snapshot.externalConnected {
+                        backgroundKeepAlive.beginShortGrace {
+                            monitor.pause()
+                        }
+                    } else {
+                        monitor.pause()
+                    }
                 }
                 // Last chance to leave the widget something fresh to fall back on.
-                widgets.flush(ChargeReading(monitor.snapshot), lastSession: monitor.sessions.first)
+                let overrideWatts: Double? = monitor.isShowingEstimatedPower ? monitor.displayedInputWatts : nil
+                widgets.flush(ChargeReading(monitor.snapshot, overrideInputWatts: overrideWatts),
+                              lastSession: monitor.sessions.first)
             default:
                 // `.inactive` is transient and the app is still on screen for most
                 // of it: a pulled-down Control Center, the app switcher, an

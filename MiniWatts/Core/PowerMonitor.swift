@@ -117,6 +117,12 @@ final class PowerMonitor {
         didSet { UserDefaults.standard.set(keepScreenAwakeWhileCharging, forKey: Self.keepAwakeKey) }
     }
 
+    /// Whether to keep the 1 Hz sensor tick and session recorder alive in the
+    /// background while charging via an inaudible mixed audio session.
+    var keepRecordingInBackground: Bool {
+        didSet { UserDefaults.standard.set(keepRecordingInBackground, forKey: Self.backgroundRecordingKey) }
+    }
+
     /// Whether to show the charging live activity on the Lock Screen, in the Dynamic
     /// Island and in StandBy. Applied by `RootView`, like the setting above.
     var showsLiveActivityWhileCharging: Bool {
@@ -259,6 +265,7 @@ final class PowerMonitor {
     private static let nominalCellVoltage = 3.87
     private static let wattHoursKey = "batteryWattHours"
     private static let keepAwakeKey = "keepScreenAwakeWhileCharging"
+    private static let backgroundRecordingKey = "keepRecordingInBackground"
     private static let liveActivityKey = "showsLiveActivityWhileCharging"
     private static let liveActivityMetricKey = "liveActivityMetric"
     private static let showVoltageCurveKey = "showVoltageCurve"
@@ -335,6 +342,7 @@ final class PowerMonitor {
         // Defaults to on: recording a whole charge is the point of the History tab,
         // and it cannot happen if the screen locks after thirty seconds.
         keepScreenAwakeWhileCharging = defaults.object(forKey: Self.keepAwakeKey) as? Bool ?? true
+        keepRecordingInBackground = defaults.object(forKey: Self.backgroundRecordingKey) as? Bool ?? true
         showsLiveActivityWhileCharging = defaults.object(forKey: Self.liveActivityKey) as? Bool ?? true
         liveActivityMetric = defaults.string(forKey: Self.liveActivityMetricKey)
             .flatMap(LiveActivityMetric.init(rawValue:)) ?? .chargingPower

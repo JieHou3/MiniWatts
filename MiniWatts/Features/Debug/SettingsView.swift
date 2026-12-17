@@ -14,7 +14,8 @@ struct SettingsView: View {
                 Backdrop(glow: .mwAccent, glowIntensity: 0.6)
                 ScrollView {
                     VStack(spacing: 14) {
-                        recordingPanel(keepAwake: $monitor.keepScreenAwakeWhileCharging)
+                        recordingPanel(keepAwake: $monitor.keepScreenAwakeWhileCharging,
+                                       keepBackground: $monitor.keepRecordingInBackground)
                         unitsPanel(temperature: $monitor.temperatureUnitSetting)
                         glancesPanel(liveActivity: $monitor.showsLiveActivityWhileCharging,
                                      metric: $monitor.liveActivityMetric)
@@ -61,15 +62,24 @@ struct SettingsView: View {
         }
     }
 
-    private func recordingPanel(keepAwake: Binding<Bool>) -> some View {
+    private func recordingPanel(keepAwake: Binding<Bool>, keepBackground: Binding<Bool>) -> some View {
         Panel("Recording", systemImage: "record.circle") {
             VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: keepBackground) {
+                    Text("Keep recording in background while charging")
+                        .font(.system(size: 14, weight: .medium))
+                }
+                .tint(.mwAccent)
+                Text("Uses a silent mixed audio session while plugged in (never interrupts music or calls) so switching apps or locking the screen keeps 1-second sensor logging, power estimation, and Live Activity running continuously. Stops automatically as soon as you unplug.")
+                    .font(.caption)
+                    .foregroundStyle(Color.mwMuted)
+                    .fixedSize(horizontal: false, vertical: true)
                 Toggle(isOn: keepAwake) {
                     Text("Keep the screen on while charging")
                         .font(.system(size: 14, weight: .medium))
                 }
                 .tint(.mwAccent)
-                Text("Sensors can only be read while MiniWatts is on screen, so a charge is only recorded for as long as the phone stays awake. With this on, the screen is held on — but only while a charger is connected, never on battery.")
+                Text("With this on, the screen is held on while MiniWatts is in front and a charger is connected, never on battery.")
                     .font(.caption)
                     .foregroundStyle(Color.mwMuted)
                     .fixedSize(horizontal: false, vertical: true)

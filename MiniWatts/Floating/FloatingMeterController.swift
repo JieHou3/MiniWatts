@@ -77,6 +77,8 @@ final class FloatingMeterController {
 
     var isRunning: Bool { status == .running || status == .starting }
     var hasSelectedContent: Bool { showPower || showTemperatures }
+    /// Coordinates AVAudioSession deactivation with `BackgroundKeepAlive`.
+    var shouldDeactivateAudioSession: () -> Bool = { true }
 
     /// The layer PiP draws from, hosted off screen by `RootView`.
     let layer = AVSampleBufferDisplayLayer()
@@ -123,11 +125,13 @@ final class FloatingMeterController {
     /// closed, so the frames kept coming exactly as before.
     func render(snapshot: PowerSnapshot,
                 thermalState: ProcessInfo.ThermalState,
-                temperatureUnit: TemperatureDisplayUnit) {
+                temperatureUnit: TemperatureDisplayUnit,
+                overrideInputWatts: Double? = nil) {
         guard status != .unsupported else { return }
         latestData = FloatingMeterData(snapshot: snapshot,
                                        thermalState: thermalState,
-                                       temperatureUnit: temperatureUnit)
+                                       temperatureUnit: temperatureUnit,
+                                       overrideInputWatts: overrideInputWatts)
         guard isRunning || !hasPainted else { return }
         // The tick is already once a second; this only guards against a burst.
         guard Date.now.timeIntervalSince(lastFrame) >= 0.4 else { return }
@@ -224,12 +228,16 @@ final class FloatingMeterController {
 
     fileprivate func didStop() {
         status = .idle
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        if shouldDeactivateAudioSession() {
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        }
     }
 
     fileprivate func didFail(_ error: Error) {
         status = .failed(error.localizedDescription)
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        if shouldDeactivateAudioSession() {
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        }
     }
 
     // MARK: Rendering

@@ -35,11 +35,13 @@ final class ChargeActivityController {
               selectedMetric: LiveActivityMetric,
               temperatureUnit: TemperatureDisplayUnit,
               enabled: Bool,
-              isForeground: Bool) {
+              isForeground: Bool,
+              overrideInputWatts: Double? = nil) {
         adoptExistingActivities()
         let state = Self.contentState(from: snapshot,
                                       selectedMetric: selectedMetric,
-                                      temperatureUnit: temperatureUnit)
+                                      temperatureUnit: temperatureUnit,
+                                      overrideInputWatts: overrideInputWatts)
         guard enabled else {
             end(with: state, dismissal: .immediate)
             return
@@ -166,10 +168,11 @@ final class ChargeActivityController {
     private static func contentState(
         from snapshot: PowerSnapshot,
         selectedMetric: LiveActivityMetric,
-        temperatureUnit: TemperatureDisplayUnit
+        temperatureUnit: TemperatureDisplayUnit,
+        overrideInputWatts: Double? = nil
     ) -> ChargeActivityContentState {
         ChargeActivityContentState(
-            reading: ChargeReading(snapshot),
+            reading: ChargeReading(snapshot, overrideInputWatts: overrideInputWatts),
             socTemperature: snapshot.socTemperature,
             hottestTemperature: snapshot.hottestSensor?.value,
             hottestSensorName: snapshot.hottestSensor?.name,

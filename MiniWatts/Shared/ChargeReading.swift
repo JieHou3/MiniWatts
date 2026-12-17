@@ -57,7 +57,7 @@ nonisolated struct ChargeReading: Codable, Hashable {
     /// Mirrors `PowerMonitor.headline`, minus its last fallback: the %-rate
     /// estimate needs several snapshots over minutes, and a widget refresh only
     /// ever has the one.
-    init(_ snapshot: PowerSnapshot) {
+    init(_ snapshot: PowerSnapshot, overrideInputWatts: Double? = nil) {
         date = snapshot.date
         percent = snapshot.percent
         externalConnected = snapshot.externalConnected
@@ -68,7 +68,10 @@ nonisolated struct ChargeReading: Codable, Hashable {
         batteryTemperature = snapshot.batteryTemperature
 
         if snapshot.externalConnected {
-            if let input = snapshot.inputWatts {
+            if let overrideInputWatts {
+                watts = overrideInputWatts
+                source = snapshot.isWirelessInput ? .magSafe : .charger
+            } else if let input = snapshot.inputWatts {
                 watts = input
                 source = snapshot.isWirelessInput ? .magSafe : .charger
             } else if let battery = snapshot.batteryWatts {

@@ -55,8 +55,9 @@ nonisolated struct FloatingMeterData: Hashable {
 
     init(snapshot: PowerSnapshot,
          thermalState: ProcessInfo.ThermalState,
-         temperatureUnit: TemperatureDisplayUnit) {
-        let reading = ChargeReading(snapshot)
+         temperatureUnit: TemperatureDisplayUnit,
+         overrideInputWatts: Double? = nil) {
+        let reading = ChargeReading(snapshot, overrideInputWatts: overrideInputWatts)
         date = snapshot.date
         externalConnected = snapshot.externalConnected
         isWireless = reading.isWireless

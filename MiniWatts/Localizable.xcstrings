@@ -854,6 +854,26 @@
         }
       }
     },
+    "Uses a silent mixed audio session while plugged in (never interrupts music or calls) so switching apps or locking the screen keeps 1-second sensor logging, power estimation, and Live Activity running continuously. Stops automatically as soon as you unplug." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅在插电充电时启用静音混音保活会话（不打断音乐与通话、不占用锁屏媒体卡片），切出 App 或锁屏后依然保持 1 秒连续采集、功率估算、电量曲线与实时活动更新；拔掉充电器瞬间自动停止。"
+          }
+        }
+      }
+    },
+    "With this on, the screen is held on while MiniWatts is in front and a charger is connected, never on battery." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启后，仅在 MiniWatts 处于前台且已连接充电器时保持屏幕常亮，使用电池时不会生效。"
+          }
+        }
+      }
+    },
     "Version" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1899,6 +1919,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "IOKit 报告此系统的设计容量为 %lld mAh，因此将直接使用该数值。"
+          }
+        }
+      }
+    },
+    "Keep recording in background while charging" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "充电时保持后台持续记录"
           }
         }
       }

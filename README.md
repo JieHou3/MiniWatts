@@ -45,6 +45,9 @@ Forked from [ResistanceTo/MiniWatts](https://github.com/ResistanceTo/MiniWatts) 
   - Adds a **Plan B Strictly Calibrated Coulomb Estimator** (`Δ% / Δt ÷ η`): waits until real battery-level checkpoints calibrate gain `k`, aligns `powerd` 5%-rounded jumps to their `-2.5%` boundary midpoint so `EstPercent` matches the 1% status bar, and resets cleanly across split ↔ single transitions.
   - Adds **Apple iPhone & iPad battery presets**, 2-decimal **battery health / actual capacity %** (e.g. `100.66%`), **charge-limit (`80%–95%`) exclusion**, **"UI maps limit to 100%"** scaling, and one-tap **Session History CSV Export** (including fractional SOC, PMU system load, split state, and calibration gain `k`).
   - Adds **Raw / Dual-path / %-rate** mode switching on the Power tab and Settings, plus dedicated **Power estimation** comparison charts (`LiveEstimatedPowerChart` and interactive `EstimatedPowerChart` in History).
+- **Continuous Background Charging Recording & Glance Mode Sync**:
+  - Uses an inaudible, mixed background audio session (`.playback` + `[.mixWithOthers]`, strictly active only while plugged in — never interrupts music/calls or touches Now Playing) so switching apps or locking the screen keeps 1 Hz sensor polling, estimation curves, and Live Activity running continuously without requiring a visible PiP window, and automatically stops on unplug (with an independent toggle in **Settings → Recording** and a 25–30 s short-switch grace task when disabled).
+  - Syncs **Live Activity / Dynamic Island** and the **Floating Meter** to the active **Dual-path** or **%-rate** estimated power mode when selected.
 
 ## Install
 
