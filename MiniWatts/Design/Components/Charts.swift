@@ -313,19 +313,23 @@ struct SessionPowerChart: View {
         return max(ceil(peak / 5) * 5, 20)
     }
 
+    /// Leave headroom at the top of the plot so leading `20V` / `100%` labels
+    /// sit comfortably inside the frame rather than clipping at the top edge.
+    private static let overlayCeilingRatio = 0.88
+
     private var voltagePoints: [RunPoint<TimeInterval>] {
-        let powerTop = ceiling
+        let overlayTop = ceiling * Self.overlayCeilingRatio
         let voltTop = voltageCeiling
         return runPoints(samples, x: \.offset) { sample in
             guard let voltage = sample.inputVoltage, voltage.isFinite else { return nil }
-            return min(max(voltage / voltTop, 0), 1) * powerTop
+            return min(max(voltage / voltTop, 0), 1) * overlayTop
         }
     }
 
     private var percentPoints: [RunPoint<TimeInterval>] {
-        let powerTop = ceiling
+        let overlayTop = ceiling * Self.overlayCeilingRatio
         return runPoints(samples, x: \.offset) { sample in
-            min(max(Double(sample.percent) / 100, 0), 1) * powerTop
+            min(max(Double(sample.percent) / 100, 0), 1) * overlayTop
         }
     }
 
@@ -428,14 +432,15 @@ struct SessionPowerChart: View {
             }
             .chartYAxis {
                 if displaysVoltage || displaysBatteryLevel {
-                    AxisMarks(position: .leading, values: [0.0, powerTop * 0.5, powerTop]) { value in
+                    let overlayTop = powerTop * Self.overlayCeilingRatio
+                    AxisMarks(position: .leading, values: [0.0, overlayTop * 0.5, overlayTop]) { value in
                         AxisValueLabel {
                             if let mapped = value.as(Double.self) {
                                 if displaysVoltage {
-                                    let volts = Int((mapped / powerTop * voltTop).rounded())
+                                    let volts = Int((mapped / overlayTop * voltTop).rounded())
                                     Text(verbatim: "\(volts)V").mwMono(size: 9).foregroundStyle(Color.mwLoss)
                                 } else {
-                                    let pct = Int((mapped / powerTop * 100).rounded())
+                                    let pct = Int((mapped / overlayTop * 100).rounded())
                                     Text(verbatim: "\(pct)%").mwMono(size: 9).foregroundStyle(Color.mwWireless)
                                 }
                             }
@@ -453,6 +458,7 @@ struct SessionPowerChart: View {
             }
             .chartLegend(.hidden)
             .frame(height: height)
+            .padding(.top, 4)
             .clipped()
         }
     }
@@ -500,7 +506,7 @@ struct SessionClimateChart: View {
                     .lineStyle(StrokeStyle(lineWidth: 1.8))
                     .interpolationMethod(.monotone)
             }
-            .chartYScale(domain: 0...100)
+            .chartYScale(domain: 0...112)
             .chartXScale(domain: xDomain)
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: 4)) { _ in
