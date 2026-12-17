@@ -657,7 +657,7 @@ nonisolated struct PowerSnapshot: @unchecked Sendable {
               isCharging,
               let rawIn = inputWatts, rawIn >= 10.0,
               let rawCell = batteryWatts, rawCell > 0,
-              rawCell >= rawIn * 0.45 else { return nil }
+              rawCell >= rawIn * 0.30 else { return nil }
         if let current = usbInputCurrent,
            let contract = adapterCurrentMilliamps, contract > 0,
            current > Double(contract) / 1000.0 * 0.58 {

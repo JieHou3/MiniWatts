@@ -860,8 +860,13 @@ final class PowerMonitor {
                   let rIn = snapshot.inputWatts, rIn > 2,
                   let rCell = snapshot.batteryWatts, rCell > 1,
                   rCell <= rIn {
-            let sampleEff = min(max(rCell / rIn, 0.75), 0.96)
-            smoothedChargeEfficiency = smoothedChargeEfficiency.map { $0 * 0.8 + sampleEff * 0.2 } ?? sampleEff
+            // Skip transient system-load bursts (e.g. app switching drawing CPU/GPU/display
+            // power off Q0) so heavy bursts do not poison steady-state conversion efficiency.
+            let ratio = rCell / rIn
+            if ratio >= 0.78 {
+                let sampleEff = min(max(ratio, 0.78), 0.95)
+                smoothedChargeEfficiency = smoothedChargeEfficiency.map { $0 * 0.8 + sampleEff * 0.2 } ?? sampleEff
+            }
         }
 
         let (splitState, splitSource) = resolveSplitPath(snapshot)
@@ -973,9 +978,33 @@ final class PowerMonitor {
                 return
             }
 
-            var liveCellW = rawCell * coulombGain
+            let efficiency = smoothedChargeEfficiency ?? 0.88
+            var liveCellW: Double
+            var liveInW: Double
+            if let rawIn = snapshot.inputWatts, rawIn > 2.0 {
+                let liveOverhead = max(rawIn - rawCell, 0)
+                let idleOverhead = rawIn * (1.0 - efficiency)
+                let burstSys = max(liveOverhead - idleOverhead, 0)
+                if coulombGain > 1.25 {
+                    // Dual-path: Q0 absorbs the CPU/GPU/display app-switch burst; Q1 keeps
+                    // delivering un-bursted cell power (~rawCell + burstSys) at buck efficiency.
+                    let q1CellW = (coulombGain - 1.0) * (rawCell + burstSys)
+                    liveCellW = rawCell + q1CellW
+                    let q1Eff = min(max(efficiency + 0.05, 0.88), 0.94)
+                    liveInW = rawIn + q1CellW / q1Eff
+                } else {
+                    // Single-path: total input equals calibrated cell power plus live overhead.
+                    liveCellW = rawCell * coulombGain
+                    liveInW = liveCellW + liveOverhead
+                }
+            } else {
+                liveCellW = rawCell * coulombGain
+                liveInW = liveCellW / efficiency
+            }
+
             if let ceiling = snapshot.adapterCeilingWatts ?? snapshot.adapterRatedWatts, ceiling > 0 {
                 liveCellW = min(liveCellW, ceiling * 1.02)
+                liveInW = min(liveInW, ceiling * 1.05)
             }
 
             if let prevDate = lastCoulombTickDate {
@@ -993,11 +1022,6 @@ final class PowerMonitor {
             levelRateIsGaugeAnchored = true
 
             if shouldPublish {
-                let efficiency = smoothedChargeEfficiency ?? 0.88
-                var liveInW = liveCellW / efficiency
-                if let ceiling = snapshot.adapterCeilingWatts ?? snapshot.adapterRatedWatts, ceiling > 0 {
-                    liveInW = min(liveInW, ceiling * 1.05)
-                }
                 levelRateBatteryWatts = liveCellW
                 levelRateInputWatts = liveInW
             }
