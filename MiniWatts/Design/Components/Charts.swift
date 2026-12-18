@@ -87,13 +87,18 @@ private func runAreas<X: Plottable & Hashable>(_ points: [RunPoint<X>],
 /// what comes in; the line is what reaches the cell.
 struct LivePowerChart: View {
     let samples: [LiveSample]
+    var useDualPath: Bool = false
     var height: CGFloat = 130
 
-    private var inputPoints: [RunPoint<Date>] { runPoints(samples, x: \.date, value: \.inputWatts) }
-    private var batteryPoints: [RunPoint<Date>] { runPoints(samples, x: \.date, value: \.batteryWatts) }
+    private var inputPoints: [RunPoint<Date>] {
+        runPoints(samples, x: \.date) { useDualPath ? ($0.dualPathInputWatts ?? $0.inputWatts) : $0.inputWatts }
+    }
+    private var batteryPoints: [RunPoint<Date>] {
+        runPoints(samples, x: \.date) { useDualPath ? ($0.dualPathBatteryWatts ?? $0.batteryWatts) : $0.batteryWatts }
+    }
 
     private var ceiling: Double {
-        let peak = (samples.compactMap(\.inputWatts) + samples.compactMap(\.batteryWatts))
+        let peak = (inputPoints.map(\.value) + batteryPoints.map(\.value))
             .filter(\.isFinite).max() ?? 0
         return max(peak * 1.25, 5)
     }
@@ -125,6 +130,7 @@ struct LivePowerChart: View {
         }
         .chartLegend(.hidden)
         .frame(height: height)
+        .padding(.vertical, 6)
         .clipped()
     }
 }
@@ -176,6 +182,7 @@ struct LiveEstimatedPowerChart: View {
         }
         .chartLegend(.hidden)
         .frame(height: height)
+        .padding(.vertical, 6)
         .clipped()
     }
 }
@@ -291,15 +298,20 @@ struct EstimatedPowerChart: View {
 struct SessionPowerChart: View {
     let samples: [ChargeSample]
     var height: CGFloat = 150
+    var useDualPath: Bool = true
     var showVoltage: Bool = true
     var showBatteryLevel: Bool = true
     @State private var selectedOffset: TimeInterval?
 
-    private var inputPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, value: \.inputWatts) }
-    private var batteryPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, value: \.batteryWatts) }
+    private var inputPoints: [RunPoint<TimeInterval>] {
+        runPoints(samples, x: \.offset) { useDualPath ? $0.effectiveInputWatts : $0.inputWatts }
+    }
+    private var batteryPoints: [RunPoint<TimeInterval>] {
+        runPoints(samples, x: \.offset) { useDualPath ? $0.effectiveBatteryWatts : $0.batteryWatts }
+    }
 
     private var ceiling: Double {
-        let peak = (samples.compactMap(\.inputWatts) + samples.compactMap(\.batteryWatts))
+        let peak = (inputPoints.map(\.value) + batteryPoints.map(\.value))
             .filter(\.isFinite).max() ?? 0
         return max(peak * 1.2, 5)
     }
@@ -352,12 +364,12 @@ struct SessionPowerChart: View {
                     Text(verbatim: Formatting.duration(selected.offset))
                         .mwMono(size: 11, weight: .semibold)
                         .foregroundStyle(.primary)
-                    if let inputWatts = selected.inputWatts {
+                    if let inputWatts = (useDualPath ? selected.effectiveInputWatts : selected.inputWatts) {
                         Text(verbatim: "\(Formatting.watts(inputWatts)) W")
                             .mwMono(size: 11, weight: .semibold)
                             .foregroundStyle(Color.mwAccent)
                     }
-                    if let batteryWatts = selected.batteryWatts {
+                    if let batteryWatts = (useDualPath ? selected.effectiveBatteryWatts : selected.batteryWatts) {
                         Text(verbatim: "\(Formatting.watts(max(batteryWatts, 0))) W")
                             .mwMono(size: 11, weight: .semibold)
                             .foregroundStyle(Color.mwBattery)
@@ -651,6 +663,7 @@ struct LiveTemperatureChart: View {
             }
         }
         .frame(height: height)
+        .padding(.vertical, 6)
         .clipped()
     }
 }

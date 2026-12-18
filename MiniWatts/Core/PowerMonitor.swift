@@ -44,6 +44,7 @@ nonisolated struct LiveSample: Identifiable, Hashable {
     let inputWatts: Double?
     let batteryWatts: Double?
     let dualPathInputWatts: Double?
+    let dualPathBatteryWatts: Double?
     let levelRateInputWatts: Double?
     let hottestTemperature: Double?
     var id: Date { date }
@@ -482,6 +483,7 @@ final class PowerMonitor {
                                 inputWatts: snapshot.inputWatts,
                                 batteryWatts: snapshot.batteryWatts,
                                 dualPathInputWatts: resolvedDualPathInputWatts,
+                                dualPathBatteryWatts: resolvedDualPathBatteryWatts,
                                 levelRateInputWatts: levelRateInputWatts,
                                 hottestTemperature: snapshot.hottestSensor?.value)
         live.append(sample)
@@ -562,6 +564,7 @@ final class PowerMonitor {
                                                 batteryWatts: snapshot.batteryWatts,
                                                 inputVoltage: inputVoltage,
                                                 dualPathInputWatts: resolvedDualPathInputWatts,
+                                                dualPathBatteryWatts: resolvedDualPathBatteryWatts,
                                                 levelRateInputWatts: levelRateInputWatts,
                                                 estimatedPercent: estimatedBatteryPercent,
                                                 pmuSystemLoadWatts: snapshot.pmuSystemLoadWatts,
@@ -1039,8 +1042,12 @@ final class PowerMonitor {
             levelRateIsGaugeAnchored = true
 
             if shouldPublish {
-                levelRateBatteryWatts = liveCellW
-                levelRateInputWatts = liveInW
+                let isRailSwitchingTransient = (snapshot.inputWatts ?? 0) >= 10.0
+                    && rawCell < (snapshot.inputWatts ?? 0) * 0.30
+                if !isRailSwitchingTransient || levelRateInputWatts == nil {
+                    levelRateBatteryWatts = liveCellW
+                    levelRateInputWatts = liveInW
+                }
             }
             return
         }
@@ -1171,6 +1178,13 @@ final class PowerMonitor {
     var resolvedDualPathInputWatts: Double? {
         if let est = dualPathEstimate { return est.inputWatts }
         if resolvedSplitState == .single { return snapshot.inputWatts }
+        return nil
+    }
+
+    /// Resolved cell power matching `resolvedDualPathInputWatts`.
+    var resolvedDualPathBatteryWatts: Double? {
+        if let est = dualPathEstimate { return est.batteryWatts }
+        if resolvedSplitState == .single { return snapshot.batteryWatts }
         return nil
     }
 

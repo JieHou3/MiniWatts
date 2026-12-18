@@ -10,6 +10,7 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
     let batteryWatts: Double?
     let inputVoltage: Double?
     let dualPathInputWatts: Double?
+    let dualPathBatteryWatts: Double?
     let levelRateInputWatts: Double?
     let estimatedPercent: Double?
     let pmuSystemLoadWatts: Double?
@@ -29,6 +30,7 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
          batteryWatts: Double?,
          inputVoltage: Double? = nil,
          dualPathInputWatts: Double? = nil,
+         dualPathBatteryWatts: Double? = nil,
          levelRateInputWatts: Double? = nil,
          estimatedPercent: Double? = nil,
          pmuSystemLoadWatts: Double? = nil,
@@ -44,6 +46,7 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
         self.batteryWatts = batteryWatts
         self.inputVoltage = inputVoltage
         self.dualPathInputWatts = dualPathInputWatts
+        self.dualPathBatteryWatts = dualPathBatteryWatts
         self.levelRateInputWatts = levelRateInputWatts
         self.estimatedPercent = estimatedPercent
         self.pmuSystemLoadWatts = pmuSystemLoadWatts
@@ -54,6 +57,19 @@ nonisolated struct ChargeSample: Codable, Hashable, Identifiable {
         self.batteryTemperature = batteryTemperature
         self.hottestTemperature = hottestTemperature
         self.throttled = throttled
+    }
+
+    var effectiveInputWatts: Double? {
+        dualPathInputWatts ?? inputWatts
+    }
+
+    var effectiveBatteryWatts: Double? {
+        if let dualPathBatteryWatts { return dualPathBatteryWatts }
+        if let dualIn = dualPathInputWatts, let rawIn = inputWatts,
+           rawIn > 1, dualIn > rawIn * 1.35, let rawCell = batteryWatts {
+            return rawCell * 2
+        }
+        return batteryWatts
     }
 }
 
@@ -193,7 +209,7 @@ nonisolated struct ChargeSession: Codable, Identifiable, Hashable {
         meta("SampleCount", "\(samples.count)")
 
         lines.append("")
-        lines.append("Offset_s,Elapsed,Percent,EstPercent,RawInput_W,RawCell_W,InputVoltage_V,PMUSysLoad_W,SplitState,ImpedanceRatio,DualPathEst_W,LevelRateEst_W,CalibGain_k,BatteryTemp_C,HottestTemp_C,Throttled")
+        lines.append("Offset_s,Elapsed,Percent,EstPercent,RawInput_W,RawCell_W,InputVoltage_V,PMUSysLoad_W,SplitState,ImpedanceRatio,DualPathEst_W,DualPathCell_W,LevelRateEst_W,CalibGain_k,BatteryTemp_C,HottestTemp_C,Throttled")
 
         for s in samples {
             let row = [
@@ -208,6 +224,7 @@ nonisolated struct ChargeSession: Codable, Identifiable, Hashable {
                 escape(s.splitPathState ?? ""),
                 fmt(s.impedanceRatio, 2),
                 fmt(s.dualPathInputWatts, 2),
+                fmt(s.dualPathBatteryWatts ?? s.effectiveBatteryWatts, 2),
                 fmt(s.levelRateInputWatts, 2),
                 fmt(s.calibrationGain, 2),
                 fmt(s.batteryTemperature, 1),

@@ -381,7 +381,7 @@ struct DashboardView: View {
         Panel("Last 3 minutes", systemImage: "waveform.path.ecg",
               trailing: Text("\(monitor.live.count) samples")) {
             VStack(alignment: .leading, spacing: 8) {
-                LivePowerChart(samples: monitor.live)
+                LivePowerChart(samples: monitor.live, useDualPath: monitor.powerDisplayMode != .raw)
                 HStack(spacing: 14) {
                     LegendDot(color: .mwAccent, text: "From charger")
                     LegendDot(color: .mwBattery, text: "Into battery", dashed: true)

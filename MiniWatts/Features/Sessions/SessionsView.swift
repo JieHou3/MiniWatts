@@ -23,9 +23,9 @@ extension ChargeSession {
     /// wrote a missing input reading as 0, so "has input samples" cannot decide.
     var sparkline: (values: [Double], tint: Color) {
         if totals.measuredInputWattHours != nil {
-            return (samples.compactMap(\.inputWatts), .mwAccent)
+            return (samples.compactMap(\.effectiveInputWatts), .mwAccent)
         }
-        return (samples.compactMap(\.batteryWatts), .mwBattery)
+        return (samples.compactMap(\.effectiveBatteryWatts), .mwBattery)
     }
 }
 
@@ -98,6 +98,7 @@ struct SessionsView: View {
                 if !session.samples.isEmpty {
                     SessionPowerChart(samples: session.samples,
                                       height: 150,
+                                      useDualPath: monitor.powerDisplayMode != .raw,
                                       showVoltage: monitor.showVoltageCurve,
                                       showBatteryLevel: monitor.showBatteryLevelCurve)
                     FlowRow(spacing: 12) {
@@ -304,6 +305,7 @@ struct SessionDetailView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     SessionPowerChart(samples: session.samples,
                                       height: 185,
+                                      useDualPath: monitor.powerDisplayMode != .raw,
                                       showVoltage: monitor.showVoltageCurve,
                                       showBatteryLevel: monitor.showBatteryLevelCurve)
                     FlowRow(spacing: 12) {
