@@ -30,7 +30,8 @@ struct SettingsView: View {
                                       limit: $monitor.chargeLimitPercent,
                                       mapsTo100: $monitor.chargeLimitMapsTo100)
                         historyChartPanel(showVoltage: $monitor.showVoltageCurve,
-                                          showBatteryLevel: $monitor.showBatteryLevelCurve)
+                                          showBatteryLevel: $monitor.showBatteryLevelCurve,
+                                          showCellTemperature: $monitor.showCellTemperatureCurve)
                         devicePanel
                         aboutPanel
                         rawDataLink
@@ -390,7 +391,8 @@ struct SettingsView: View {
     }
 
     private func historyChartPanel(showVoltage: Binding<Bool>,
-                                   showBatteryLevel: Binding<Bool>) -> some View {
+                                   showBatteryLevel: Binding<Bool>,
+                                   showCellTemperature: Binding<Bool>) -> some View {
         Panel("History chart", systemImage: "chart.xyaxis.line") {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle(isOn: showVoltage) {
@@ -403,7 +405,12 @@ struct SettingsView: View {
                         .font(.system(size: 14, weight: .medium))
                 }
                 .tint(.mwWireless)
-                Text("Overlays input voltage and battery percentage on the charging power history chart. You can also tap their legend items under the chart to toggle them.")
+                Toggle(isOn: showCellTemperature) {
+                    Text("Show cell temperature curve")
+                        .font(.system(size: 14, weight: .medium))
+                }
+                .tint(.mwLoss)
+                Text("Overlays input voltage and battery percentage on the charge curve, and cell temperature on the power estimation chart. You can also tap their legend items under each chart to toggle them.")
                     .font(.caption)
                     .foregroundStyle(Color.mwMuted)
                     .fixedSize(horizontal: false, vertical: true)

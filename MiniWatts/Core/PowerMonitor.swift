@@ -163,6 +163,11 @@ final class PowerMonitor {
         didSet { UserDefaults.standard.set(showBatteryLevelCurve, forKey: Self.showBatteryLevelCurveKey) }
     }
 
+    /// Whether the power estimation history chart overlays the battery cell temperature curve.
+    var showCellTemperatureCurve: Bool {
+        didSet { UserDefaults.standard.set(showCellTemperatureCurve, forKey: Self.showCellTemperatureCurveKey) }
+    }
+
     /// Active power display mode on the main gauges (`raw`, `dualPath`, `levelRate`).
     var powerDisplayMode: PowerDisplayMode {
         didSet { UserDefaults.standard.set(powerDisplayMode.rawValue, forKey: Self.powerDisplayModeKey) }
@@ -271,6 +276,7 @@ final class PowerMonitor {
     private static let liveActivityMetricKey = "liveActivityMetric"
     private static let showVoltageCurveKey = "showVoltageCurve"
     private static let showBatteryLevelCurveKey = "showBatteryLevelCurve"
+    private static let showCellTemperatureCurveKey = "showCellTemperatureCurve"
     private static let powerDisplayModeKey = "powerDisplayMode"
     private static let batteryHealthPercentKey = "batteryHealthPercent"
     private static let chargeLimitPercentKey = "chargeLimitPercent"
@@ -351,6 +357,7 @@ final class PowerMonitor {
             .flatMap(TemperatureUnitSetting.init(rawValue:)) ?? .automatic
         showVoltageCurve = defaults.object(forKey: Self.showVoltageCurveKey) as? Bool ?? true
         showBatteryLevelCurve = defaults.object(forKey: Self.showBatteryLevelCurveKey) as? Bool ?? true
+        showCellTemperatureCurve = defaults.object(forKey: Self.showCellTemperatureCurveKey) as? Bool ?? true
         powerDisplayMode = defaults.string(forKey: Self.powerDisplayModeKey)
             .flatMap(PowerDisplayMode.init(rawValue:)) ?? .dualPath
         let storedHealth = defaults.double(forKey: Self.batteryHealthPercentKey)

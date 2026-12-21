@@ -3419,12 +3419,12 @@
         }
       }
     },
-    "Overlays input voltage and battery percentage on the charging power history chart. You can also tap their legend items under the chart to toggle them." : {
+    "Overlays input voltage and battery percentage on the charge curve, and cell temperature on the power estimation chart. You can also tap their legend items under each chart to toggle them." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在充电功率历史图上叠加输入电压和电池电量曲线，也可以直接点击图表下方的图例项快速开关。"
+            "value" : "在充电曲线上叠加输入电压和电池电量曲线，在功率估算图上叠加电芯温度曲线；也可以直接点击各图表下方的图例项快速开关。"
           }
         }
       }
@@ -3465,6 +3465,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示电池电量曲线（%）"
+          }
+        }
+      }
+    },
+    "Show cell temperature curve" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示电芯温度曲线"
           }
         }
       }

@@ -431,15 +431,26 @@ struct SessionDetailView: View {
 private struct EstimatedPowerPanel: View {
     let samples: [ChargeSample]
     var height: CGFloat = 155
+    @Environment(PowerMonitor.self) private var monitor
 
     var body: some View {
         Panel("Power estimation", systemImage: "wand.and.stars") {
             VStack(alignment: .leading, spacing: 8) {
-                EstimatedPowerChart(samples: samples, height: height)
+                EstimatedPowerChart(samples: samples,
+                                    unit: monitor.temperatureUnit,
+                                    showCellTemperature: monitor.showCellTemperatureCurve,
+                                    height: height)
                 FlowRow(spacing: 12) {
                     LegendDot(color: .mwMuted, text: "Raw sensors", dashed: true)
                     LegendDot(color: .mwAccent, text: "Dual-path + SoC")
                     LegendDot(color: .mwBattery, text: "%-rate est.")
+                    if samples.contains(where: { ($0.batteryTemperature ?? .nan).isFinite }) {
+                        Button { monitor.showCellTemperatureCurve.toggle() } label: {
+                            LegendDot(color: .mwLoss, text: "Cell temp")
+                                .opacity(monitor.showCellTemperatureCurve ? 1 : 0.38)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         }

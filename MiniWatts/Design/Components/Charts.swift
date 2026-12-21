@@ -188,11 +188,18 @@ struct LiveEstimatedPowerChart: View {
 }
 
 /// Session-long comparison of raw input power, dual-path + SoC estimate, and
-/// battery-level rate estimate with interactive touch scrubbing.
+/// battery-level rate estimate, with an optional cell temperature overlay on
+/// its own leading Y-axis and interactive touch scrubbing.
 struct EstimatedPowerChart: View {
     let samples: [ChargeSample]
+    var unit: TemperatureDisplayUnit = .celsius
+    var showCellTemperature: Bool = true
     var height: CGFloat = 155
     @State private var selectedOffset: TimeInterval?
+
+    /// Leave headroom at the top of the plot so leading temperature labels
+    /// sit comfortably inside the frame rather than clipping at the top edge.
+    private static let overlayCeilingRatio = 0.88
 
     private var rawPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, value: \.inputWatts) }
     private var dualPoints: [RunPoint<TimeInterval>] { runPoints(samples, x: \.offset, value: \.dualPathInputWatts) }
@@ -206,6 +213,46 @@ struct EstimatedPowerChart: View {
         return max(peak * 1.2, 10)
     }
 
+    private var hasCellTemperature: Bool {
+        samples.contains { ($0.batteryTemperature ?? .nan).isFinite }
+    }
+
+    private var temperatureRange: ClosedRange<Double> {
+        let values = samples.compactMap(\.batteryTemperature)
+            .filter(\.isFinite)
+            .map(unit.value(fromCelsius:))
+        guard let rawMin = values.min(), let rawMax = values.max() else {
+            return unit.value(fromCelsius: 26)...unit.value(fromCelsius: 44)
+        }
+        let span = rawMax - rawMin
+        let minSpan = unit == .celsius ? 4.0 : 8.0
+        let pad = max(span * 0.12, unit == .celsius ? 0.8 : 1.5)
+        var low = rawMin - pad
+        var high = rawMax + pad
+        if high - low < minSpan {
+            let mid = (rawMin + rawMax) * 0.5
+            low = mid - minSpan * 0.5
+            high = mid + minSpan * 0.5
+        }
+        let roundedLow = floor(low / 2.0) * 2.0
+        var roundedHigh = ceil(high / 2.0) * 2.0
+        if roundedHigh <= roundedLow {
+            roundedHigh = roundedLow + 4.0
+        }
+        return roundedLow...roundedHigh
+    }
+
+    private var temperaturePoints: [RunPoint<TimeInterval>] {
+        let overlayTop = ceiling * Self.overlayCeilingRatio
+        let range = temperatureRange
+        let span = max(range.upperBound - range.lowerBound, 1)
+        return runPoints(samples, x: \.offset) { sample in
+            guard let celsius = sample.batteryTemperature, celsius.isFinite else { return nil }
+            let display = unit.value(fromCelsius: celsius)
+            return min(max((display - range.lowerBound) / span, 0), 1) * overlayTop
+        }
+    }
+
     private var selectedSample: ChargeSample? {
         guard let target = selectedOffset else { return nil }
         return samples.min { abs($0.offset - target) < abs($1.offset - target) }
@@ -214,6 +261,8 @@ struct EstimatedPowerChart: View {
     var body: some View {
         let selected = selectedSample
         let powerTop = ceiling
+        let displaysTemp = showCellTemperature && hasCellTemperature
+        let tempRange = temperatureRange
 
         return VStack(alignment: .leading, spacing: 6) {
             if let selected {
@@ -235,6 +284,11 @@ struct EstimatedPowerChart: View {
                         Text(verbatim: "\(Formatting.watts(level)) W")
                             .mwMono(size: 11, weight: .semibold)
                             .foregroundStyle(Color.mwBattery)
+                    }
+                    if displaysTemp, let temp = selected.batteryTemperature, temp.isFinite {
+                        Text(verbatim: unit.reading(temp))
+                            .mwMono(size: 11, weight: .semibold)
+                            .foregroundStyle(Color.mwLoss)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -258,6 +312,12 @@ struct EstimatedPowerChart: View {
                          name: "%-rate est.",
                          color: .mwBattery,
                          style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
+                if displaysTemp {
+                    runLines(temperaturePoints, axis: "Elapsed",
+                             name: String(localized: "Cell temp"),
+                             color: .mwLoss,
+                             style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                }
                 if let selected {
                     RuleMark(x: .value("Elapsed", selected.offset))
                         .foregroundStyle(Color.mwMuted.opacity(0.65))
@@ -277,6 +337,20 @@ struct EstimatedPowerChart: View {
                 }
             }
             .chartYAxis {
+                if displaysTemp {
+                    let overlayTop = powerTop * Self.overlayCeilingRatio
+                    let span = max(tempRange.upperBound - tempRange.lowerBound, 1)
+                    AxisMarks(position: .leading, values: [0.0, overlayTop * 0.5, overlayTop]) { value in
+                        AxisValueLabel {
+                            if let mapped = value.as(Double.self) {
+                                let degrees = Int((tempRange.lowerBound + (mapped / overlayTop) * span).rounded())
+                                Text(verbatim: "\(degrees)\(unit.symbol)")
+                                    .mwMono(size: 9)
+                                    .foregroundStyle(Color.mwLoss)
+                            }
+                        }
+                    }
+                }
                 AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
                     AxisGridLine().foregroundStyle(Color.mwGrid)
                     AxisValueLabel {
@@ -288,6 +362,7 @@ struct EstimatedPowerChart: View {
             }
             .chartLegend(.hidden)
             .frame(height: height)
+            .padding(.top, 4)
             .clipped()
         }
     }
